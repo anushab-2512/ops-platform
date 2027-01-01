@@ -115,7 +115,7 @@ Stop-Process -Id <PID> -Force
    # Open Failures -> Failed Notifications in dashboard
    Invoke-RestMethod -Uri "http://127.0.0.1:8001/admin/fail" -Method POST -ContentType "application/json" -Body '{"enabled":false}'
    ```
-6. **Acknowledge & resolve** incidents in the **Incidents** tab (switch Operator in the top bar; two browser tabs clicking simultaneously show the `409 Conflict` guard).
+6. **Acknowledge & resolve** incidents in the **Incidents** tab (switch Operator at the bottom of the left sidebar; two browser tabs clicking simultaneously show the `409 Conflict` guard).
 
 ## Documentation
 

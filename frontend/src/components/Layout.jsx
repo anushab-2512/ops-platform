@@ -13,8 +13,8 @@ const NAV_ITEMS = [
 ];
 
 /**
- * App shell with vertical left sidebar (collapsible on narrow screens),
- * top bar holding operator switcher and connection status, and stale-data banner.
+ * App shell with vertical left sidebar (collapsible on narrow screens, holding nav
+ * and operator switcher), top bar holding connection status, and stale-data banner.
  *
  * @param {{
  *   activePage: string,
@@ -81,8 +81,28 @@ export function Layout({
           })}
         </nav>
 
-        <div className="sidebar-footer muted">
-          Local Operations Console
+        <div className="sidebar-footer">
+          <div className="operator-picker">
+            <label htmlFor="operator-select">Operator</label>
+            <select
+              id="operator-select"
+              value={selectedOperatorId ?? ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                onSelectOperator(val ? Number(val) : null);
+              }}
+            >
+              <option value="">Unassigned</option>
+              {operators.map((op) => (
+                <option key={op.id} value={op.id}>
+                  {op.name} ({op.email})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="muted" style={{ marginTop: 10 }}>
+            Local Operations Console
+          </div>
         </div>
       </aside>
 
@@ -102,24 +122,6 @@ export function Layout({
           </div>
 
           <div className="topbar-controls">
-            <div className="operator-picker">
-              <label htmlFor="operator-select">Operator</label>
-              <select
-                id="operator-select"
-                value={selectedOperatorId ?? ''}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  onSelectOperator(val ? Number(val) : null);
-                }}
-              >
-                <option value="">Unassigned</option>
-                {operators.map((op) => (
-                  <option key={op.id} value={op.id}>
-                    {op.name} ({op.email})
-                  </option>
-                ))}
-              </select>
-            </div>
             <div className="stream-status">
               <StatusBadge value={streamState} />
               <span className="muted nowrap">
