@@ -254,3 +254,27 @@ def test_simulator_keeps_buffer_when_server_down_or_503_then_recovers(
 
     with factory() as s:
         assert len(s.scalars(select(Event)).all()) == 2
+
+
+def test_concurrent_cli_commands_do_not_overwrite_each_other(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    buf_dir = tmp_path / "buffer"
+
+    def _enqueue(i: int) -> None:
+        store = ControlStore(buf_dir)
+        store.enqueue_command("spike" if i % 2 == 0 else "burst", [f"dev-{i}"], count=i + 1)
+        store.set_mode([f"dev-{i}"], "offline" if i % 2 == 0 else "normal")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_enqueue, range(20)))
+
+    reader = ControlStore(buf_dir)
+    cmds = reader.pop_commands()
+    assert len(cmds) == 20
+    seen_devs = {c["device_ids"][0] for c in cmds}
+    assert seen_devs == {f"dev-{i}" for i in range(20)}
+    for i in range(20):
+        assert reader.get_mode(f"dev-{i}") == ("offline" if i % 2 == 0 else "normal")
+    # Second pop returns empty.
+    assert reader.pop_commands() == []

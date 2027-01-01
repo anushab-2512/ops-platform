@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -106,76 +107,61 @@ class DeviceDiskBuffer:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-_CONTROL_LOCK = threading.Lock()
-
-
 class ControlStore:
-    """File-based runtime control plane shared between simulator CLI and daemon.
+    """Race-free file-based control plane shared between simulator CLI and daemon.
 
-    Structure of control.json:
-      {
-        "modes": { "<device_id>": "normal" | "offline" },
-        "commands": [
-          { "action": "spike" | "duplicate" | "burst" | "malformed",
-            "device_id": "<device_id>" | null,
-            "count": 15,
-            "created_at": "..." }
-        ]
-      }
+    Avoids cross-process read-modify-write overwrites on a single JSON file by:
+    - storing each device's mode in control/modes/<device_id>.mode (atomic replace)
+    - writing each queued CLI command as its own control/commands/<ts>_<uuid>.json file
     """
 
     def __init__(self, buffer_dir: Path) -> None:
-        self.path = Path(buffer_dir) / "control.json"
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.root = Path(buffer_dir) / "control"
+        self.modes_dir = self.root / "modes"
+        self.commands_dir = self.root / "commands"
+        self.modes_dir.mkdir(parents=True, exist_ok=True)
+        self.commands_dir.mkdir(parents=True, exist_ok=True)
 
-    def _read_unlocked(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"modes": {}, "commands": []}
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                return {"modes": {}, "commands": []}
-            data.setdefault("modes", {})
-            data.setdefault("commands", [])
-            return data
-        except (OSError, json.JSONDecodeError):
-            return {"modes": {}, "commands": []}
-
-    def _write_unlocked(self, data: dict[str, Any]) -> None:
-        _atomic_write_text(self.path, json.dumps(data, indent=2) + "\n")
+    def _mode_path(self, device_id: str) -> Path:
+        return self.modes_dir / f"{device_id}.mode"
 
     def set_mode(self, device_ids: list[str], mode: str) -> None:
-        with _CONTROL_LOCK:
-            data = self._read_unlocked()
-            for dev_id in device_ids:
-                data["modes"][dev_id] = mode
-            self._write_unlocked(data)
+        for dev_id in device_ids:
+            _atomic_write_text(self._mode_path(dev_id), mode.strip() + "\n")
 
     def get_mode(self, device_id: str) -> str:
-        with _CONTROL_LOCK:
-            data = self._read_unlocked()
-            return str(data["modes"].get(device_id, "normal"))
+        path = self._mode_path(device_id)
+        if not path.exists():
+            return "normal"
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+            return value if value in ("normal", "offline") else "normal"
+        except OSError:
+            return "normal"
 
     def enqueue_command(
         self, action: str, device_ids: list[str], count: int = 1
     ) -> dict[str, Any]:
-        with _CONTROL_LOCK:
-            data = self._read_unlocked()
-            cmd = {
-                "action": action,
-                "device_ids": device_ids,
-                "count": count,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-            data["commands"].append(cmd)
-            self._write_unlocked(data)
-            return cmd
+        cmd = {
+            "action": action,
+            "device_ids": device_ids,
+            "count": count,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        filename = f"{time.time_ns()}_{uuid.uuid4().hex}.json"
+        _atomic_write_text(self.commands_dir / filename, json.dumps(cmd) + "\n")
+        return cmd
 
     def pop_commands(self) -> list[dict[str, Any]]:
-        with _CONTROL_LOCK:
-            data = self._read_unlocked()
-            cmds = list(data.get("commands", []))
-            if cmds:
-                data["commands"] = []
-                self._write_unlocked(data)
-            return cmds
+        files = sorted(p for p in self.commands_dir.glob("*.json") if p.is_file())
+        cmds: list[dict[str, Any]] = []
+        for path in files:
+            try:
+                raw = path.read_text(encoding="utf-8")
+                path.unlink(missing_ok=True)
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    cmds.append(data)
+            except (OSError, json.JSONDecodeError):
+                continue
+        return cmds
