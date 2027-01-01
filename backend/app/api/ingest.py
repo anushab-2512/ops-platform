@@ -29,7 +29,7 @@ from backend.app.services.ingestion import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/events", tags=["ingestion"])
-_MAX_LOCK_RETRIES = 3
+_MAX_LOCK_RETRIES = 6
 
 
 async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:

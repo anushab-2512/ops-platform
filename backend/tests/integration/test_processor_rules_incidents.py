@@ -851,9 +851,13 @@ def test_ingestion_and_workers_same_device_under_concurrent_load(
                 accepted += resp.json()["accepted"]
         return accepted
 
+    import time as _time
+
+    deadline = _time.monotonic() + 25.0
+
     def _worker_load() -> int:
         processed = 0
-        while True:
+        while _time.monotonic() < deadline:
             outcome = processor.process_next_event(factory, settings)
             if outcome == "processed":
                 processed += 1
@@ -864,10 +868,11 @@ def test_ingestion_and_workers_same_device_under_concurrent_load(
     with ThreadPoolExecutor(max_workers=4) as pool:
         ingest_futs = [pool.submit(_ingest_load, idx) for idx in range(2)]
         worker_futs = [pool.submit(_worker_load) for _ in range(2)]
-
-        ingested = sum(f.result(timeout=30) for f in ingest_futs)
-        done_ingesting.set()
-        processed = sum(f.result(timeout=30) for f in worker_futs)
+        try:
+            ingested = sum(f.result(timeout=20) for f in ingest_futs)
+        finally:
+            done_ingesting.set()
+        processed = sum(f.result(timeout=20) for f in worker_futs)
 
     assert ingested == total_events
     assert processed == total_events

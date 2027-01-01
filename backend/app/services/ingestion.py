@@ -8,13 +8,23 @@ from datetime import timedelta, timezone
 from typing import Any
 
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings
 from backend.app.core.logging import device_id_var, event_id_var
 from backend.app.core.security import generate_api_key, hash_api_key
-from backend.app.db.models import ActivityLog, ChangeFeed, Device, Event, RejectedEvent, utc_now
+from backend.app.db.models import (
+    ActivityLog,
+    ChangeFeed,
+    Device,
+    Event,
+    Incident,
+    RejectedEvent,
+    Rule,
+    utc_now,
+)
 from backend.app.db.repositories.devices import DeviceRepository
 from backend.app.db.repositories.events import EventRepository
 from backend.app.schemas.ingestion import (
@@ -481,6 +491,70 @@ class IngestionService:
                                     if device.last_event_at
                                     else None
                                 ),
+                            },
+                            created_at=received_at,
+                        )
+                    )
+
+                # Mark any active offline incidents as recovered (keep open for operator resolve).
+                # Do a non-locking snapshot lookup of candidate IDs first so we never lock
+                # unrelated threshold/event_type incidents held by the worker (avoiding AB-BA deadlocks).
+                offline_rule_ids = select(Rule.id).where(Rule.rule_type == "offline")
+                candidate_ids = list(
+                    self.session.scalars(
+                        select(Incident.id).where(
+                            Incident.device_id == device.id,
+                            Incident.status.in_(("open", "acknowledged")),
+                            Incident.recovered_at.is_(None),
+                            Incident.rule_id.in_(offline_rule_ids),
+                        )
+                    ).all()
+                )
+                offline_incidents = (
+                    list(
+                        self.session.scalars(
+                            select(Incident)
+                            .where(
+                                Incident.id.in_(candidate_ids),
+                                Incident.status.in_(("open", "acknowledged")),
+                                Incident.recovered_at.is_(None),
+                            )
+                            .with_for_update()
+                        ).all()
+                    )
+                    if candidate_ids
+                    else []
+                )
+                for off_inc in offline_incidents:
+                    off_inc.recovered_at = received_at
+                    off_inc.updated_at = received_at
+                    self.event_repo.add_activity(
+                        ActivityLog(
+                            category="incident",
+                            action="incident.recovered",
+                            entity_type="incident",
+                            entity_id=str(off_inc.id),
+                            device_id=device.id,
+                            actor_type="device",
+                            actor_id=device.id,
+                            summary=(
+                                f"Device '{device.id}' reported again; offline incident "
+                                f"#{off_inc.id} marked recovered."
+                            ),
+                            details={"recovered_at": received_at.isoformat()},
+                            created_at=received_at,
+                        )
+                    )
+                    self.event_repo.add_change(
+                        ChangeFeed(
+                            entity_type="incident",
+                            entity_id=str(off_inc.id),
+                            action="recovered",
+                            payload={
+                                "id": off_inc.id,
+                                "device_id": device.id,
+                                "status": off_inc.status,
+                                "recovered_at": received_at.isoformat(),
                             },
                             created_at=received_at,
                         )

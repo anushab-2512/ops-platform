@@ -40,9 +40,36 @@ def migrated_test_engine(test_database_url: str):
     engine.dispose()
 
 
+_ALL_TABLES = (
+    "heartbeats",
+    "activity_log",
+    "change_feed",
+    "notifications",
+    "rule_evaluations",
+    "incident_events",
+    "incidents",
+    "rules",
+    "rejected_events",
+    "events",
+    "devices",
+    "operator_locations",
+    "operators",
+    "locations",
+)
+
+
+def _truncate_all(engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+        for table in _ALL_TABLES:
+            conn.execute(text(f"TRUNCATE TABLE `{table}`"))
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+
+
 @pytest.fixture()
 def db_session(migrated_test_engine):
-    """Provide a clean DB session, truncating all tables after each test."""
+    """Provide a clean DB session, truncating all tables before and after each test."""
+    _truncate_all(migrated_test_engine)
     factory = create_session_factory(migrated_test_engine)
     session = factory()
     try:
@@ -50,23 +77,4 @@ def db_session(migrated_test_engine):
     finally:
         session.rollback()
         session.close()
-        with migrated_test_engine.begin() as conn:
-            conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
-            for table in (
-                "heartbeats",
-                "activity_log",
-                "change_feed",
-                "notifications",
-                "rule_evaluations",
-                "incident_events",
-                "incidents",
-                "rules",
-                "rejected_events",
-                "events",
-                "devices",
-                "operator_locations",
-                "operators",
-                "locations",
-            ):
-                conn.execute(text(f"TRUNCATE TABLE `{table}`"))
-            conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+        _truncate_all(migrated_test_engine)

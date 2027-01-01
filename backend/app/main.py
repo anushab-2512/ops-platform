@@ -2,30 +2,76 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import logging
+import os
+import socket
+import threading
 import uuid
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.api.devices import router as devices_router
 from backend.app.api.health import router as health_router
 from backend.app.api.incidents import router as incidents_router
 from backend.app.api.ingest import router as ingest_router
+from backend.app.api.notifications import router as notifications_router
 from backend.app.api.rules import router as rules_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging, device_id_var, event_id_var, request_id_var
+from backend.app.db.session import get_session_factory
+from backend.app.services.heartbeats import record_heartbeat
 
 logger = logging.getLogger(__name__)
+
+
+def _start_api_heartbeat_thread(stop_event: threading.Event, interval_s: int, stale_s: int) -> threading.Thread:
+    instance_id = f"{socket.gethostname()}:{os.getpid()}"
+
+    def _beat() -> None:
+        while not stop_event.is_set():
+            try:
+                with get_session_factory()() as session:
+                    record_heartbeat(
+                        session,
+                        component="api",
+                        instance_id=instance_id,
+                        stale_seconds=stale_s,
+                    )
+                    session.commit()
+            except SQLAlchemyError as exc:
+                logger.warning("Failed to record API heartbeat", extra={"error": str(exc)})
+            stop_event.wait(timeout=interval_s)
+
+    thread = threading.Thread(target=_beat, name="api-heartbeat", daemon=True)
+    thread.start()
+    return thread
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stop_event = threading.Event()
+        hb_thread = _start_api_heartbeat_thread(
+            stop_event,
+            interval_s=settings.heartbeat_interval_seconds,
+            stale_s=settings.heartbeat_stale_seconds,
+        )
+        try:
+            yield
+        finally:
+            stop_event.set()
+            hb_thread.join(timeout=2.0)
+
     app = FastAPI(
         title="Real-Time Operations Platform",
         version="0.1.0",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
@@ -56,6 +102,7 @@ def create_app() -> FastAPI:
     app.include_router(ingest_router)
     app.include_router(rules_router)
     app.include_router(incidents_router)
+    app.include_router(notifications_router)
     logger.info("Application initialized", extra={"app_env": settings.app_env})
     return app
 

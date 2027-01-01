@@ -22,6 +22,7 @@ from backend.app.db.models import (
 from backend.app.db.repositories.events import EventRepository
 from backend.app.db.repositories.incidents import IncidentRepository
 from backend.app.db.repositories.rules import RuleRepository
+from backend.app.services.notifications import enqueue_incident_notifications
 from backend.app.schemas.incidents import (
     IncidentDetailResponse,
     IncidentResponse,
@@ -303,6 +304,13 @@ class IncidentService:
                 link_reason="opened",
                 linked_at=now,
             )
+        )
+        enqueue_incident_notifications(
+            session=self.session,
+            incident=new_inc,
+            device=device,
+            rule=rule,
+            now=now,
         )
         self.event_repo.add_activity(
             ActivityLog(
