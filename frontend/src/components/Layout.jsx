@@ -1,6 +1,6 @@
 // @ts-check
 import { StatusBadge } from './StatusBadge.jsx';
-import { formatTime } from './StateViews.jsx';
+import { formatTime } from '../utils/format.js';
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview' },

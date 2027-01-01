@@ -44,3 +44,22 @@ class RuleRepository:
         self.session.add(evaluation)
         self.session.flush()
         return evaluation
+
+    def list_evaluations(
+        self,
+        event_id: int | None = None,
+        rule_id: int | None = None,
+        device_id: str | None = None,
+        outcome: str | None = None,
+        limit: int = 100,
+    ) -> list[RuleEvaluation]:
+        stmt = select(RuleEvaluation).order_by(RuleEvaluation.id.desc()).limit(limit)
+        if event_id is not None:
+            stmt = stmt.where(RuleEvaluation.event_id == event_id)
+        if rule_id is not None:
+            stmt = stmt.where(RuleEvaluation.rule_id == rule_id)
+        if device_id is not None:
+            stmt = stmt.where(RuleEvaluation.device_id == device_id)
+        if outcome is not None:
+            stmt = stmt.where(RuleEvaluation.outcome == outcome)
+        return list(self.session.scalars(stmt).all())

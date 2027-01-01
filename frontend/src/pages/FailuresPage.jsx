@@ -1,8 +1,9 @@
 // @ts-check
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { EmptyState, ErrorState, LoadingState, formatTime } from '../components/StateViews.jsx';
+import { EmptyState, ErrorState, LoadingState } from '../components/StateViews.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { formatTime } from '../utils/format.js';
 
 /**
  * Failures page listing dead events, rejected events, and failed/dead notifications with retry.

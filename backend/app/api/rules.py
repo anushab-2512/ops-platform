@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.db.session import get_db
+from backend.app.schemas.incidents import RuleEvaluationItem
 from backend.app.schemas.rules import RuleCreateRequest, RuleResponse, RuleUpdateRequest
 from backend.app.services.rules import RuleNotFoundError, RuleService, RuleValidationError
 
@@ -40,6 +41,29 @@ def list_rules(
         return service.list_rules(enabled=enabled, rule_type=rule_type)
     except SQLAlchemyError as exc:
         logger.error("Database unavailable during list_rules", extra={"error": str(exc)})
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@router.get("/evaluations", response_model=list[RuleEvaluationItem])
+def list_rule_evaluations(
+    event_id: int | None = Query(default=None),
+    rule_id: int | None = Query(default=None),
+    device_id: str | None = Query(default=None),
+    outcome: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> list[RuleEvaluationItem]:
+    service = RuleService(db)
+    try:
+        return service.list_evaluations(
+            event_id=event_id,
+            rule_id=rule_id,
+            device_id=device_id,
+            outcome=outcome,
+            limit=limit,
+        )
+    except SQLAlchemyError as exc:
+        logger.error("Database unavailable during list_rule_evaluations", extra={"error": str(exc)})
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 

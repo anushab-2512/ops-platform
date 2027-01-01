@@ -18,6 +18,8 @@ from backend.app.db.models import (
     Location,
     Operator,
     RejectedEvent,
+    Rule,
+    RuleEvaluation,
     utc_now,
 )
 from backend.app.db.session import create_session_factory, get_db
@@ -191,3 +193,65 @@ def test_change_feed_out_of_order_commits_delivered_once_without_duplicates(
         )
     assert batch3 == []
     assert cursor3 == 102
+
+
+def test_rule_evaluations_api_returns_all_outcomes_and_filters(
+    db_session, migrated_test_engine
+) -> None:
+    dev, _, _ = _seed_dashboard_data(db_session)
+    client, factory = _make_client(migrated_test_engine)
+    now = utc_now()
+
+    with factory() as s:
+        rule = Rule(
+            name="Temp > 75",
+            rule_type="threshold",
+            severity="high",
+            metric_key="temperature",
+            operator="gt",
+            threshold_value=75.0,
+            created_at=now,
+            updated_at=now,
+        )
+        s.add(rule)
+        s.flush()
+        evt_rows = s.query(Event).all()
+        evt_pk = evt_rows[0].id
+        s.add_all(
+            [
+                RuleEvaluation(
+                    event_id=evt_pk,
+                    rule_id=rule.id,
+                    device_id=dev.id,
+                    incident_id=None,
+                    outcome="not_matched",
+                    reason="temperature=23.4 did not satisfy > 75.0.",
+                    evaluated_at=now,
+                ),
+                RuleEvaluation(
+                    event_id=None,
+                    rule_id=rule.id,
+                    device_id=dev.id,
+                    incident_id=None,
+                    outcome="suppressed",
+                    reason="Silent check suppressed.",
+                    evaluated_at=now,
+                ),
+            ]
+        )
+        s.commit()
+        rule_id = rule.id
+
+    all_evals = client.get("/api/v1/rules/evaluations").json()
+    assert len(all_evals) == 2
+    assert {e["outcome"] for e in all_evals} == {"not_matched", "suppressed"}
+
+    by_evt = client.get(f"/api/v1/rules/evaluations?event_id={evt_pk}").json()
+    assert len(by_evt) == 1
+    assert by_evt[0]["outcome"] == "not_matched"
+    assert "did not satisfy" in by_evt[0]["reason"]
+
+    by_outcome = client.get(
+        f"/api/v1/rules/evaluations?rule_id={rule_id}&outcome=suppressed"
+    ).json()
+    assert len(by_outcome) == 1 and by_outcome[0]["event_id"] is None

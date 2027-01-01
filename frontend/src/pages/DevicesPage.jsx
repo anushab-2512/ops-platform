@@ -1,6 +1,7 @@
 // @ts-check
-import { EmptyState, ErrorState, LoadingState, formatTime } from '../components/StateViews.jsx';
+import { EmptyState, ErrorState, LoadingState } from '../components/StateViews.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { formatTime } from '../utils/format.js';
 
 /**
  * Registered devices and their current status.

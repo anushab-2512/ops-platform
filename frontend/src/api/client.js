@@ -97,6 +97,19 @@ export const api = {
       body: JSON.stringify({ operator_id: operatorId }),
     }),
   getRules: () => request('/api/v1/rules'),
+  /**
+   * @param {{ event_id?: number, rule_id?: number, device_id?: string, outcome?: string, limit?: number }} [params]
+   */
+  getRuleEvaluations: (params = {}) => {
+    const search = new URLSearchParams();
+    if (params.event_id !== undefined) search.set('event_id', String(params.event_id));
+    if (params.rule_id !== undefined) search.set('rule_id', String(params.rule_id));
+    if (params.device_id) search.set('device_id', params.device_id);
+    if (params.outcome) search.set('outcome', params.outcome);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return request(`/api/v1/rules/evaluations${qs ? `?${qs}` : ''}`);
+  },
   /** @param {Record<string, any>} payload */
   createRule: (payload) =>
     request('/api/v1/rules', { method: 'POST', body: JSON.stringify(payload) }),

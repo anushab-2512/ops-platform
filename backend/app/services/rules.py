@@ -12,6 +12,7 @@ from backend.app.db.models import ActivityLog, ChangeFeed, Device, Event, Rule, 
 from backend.app.db.repositories.devices import DeviceRepository
 from backend.app.db.repositories.events import EventRepository
 from backend.app.db.repositories.rules import RuleRepository
+from backend.app.schemas.incidents import RuleEvaluationItem
 from backend.app.schemas.rules import RuleCreateRequest, RuleResponse, RuleUpdateRequest
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,23 @@ class RuleService:
     ) -> list[RuleResponse]:
         rules = self.rule_repo.list_rules(enabled=enabled, rule_type=rule_type)
         return [RuleResponse.model_validate(r) for r in rules]
+
+    def list_evaluations(
+        self,
+        event_id: int | None = None,
+        rule_id: int | None = None,
+        device_id: str | None = None,
+        outcome: str | None = None,
+        limit: int = 100,
+    ) -> list[RuleEvaluationItem]:
+        rows = self.rule_repo.list_evaluations(
+            event_id=event_id,
+            rule_id=rule_id,
+            device_id=device_id,
+            outcome=outcome,
+            limit=limit,
+        )
+        return [RuleEvaluationItem.model_validate(r) for r in rows]
 
     def get_rule(self, rule_id: int) -> RuleResponse:
         rule = self.rule_repo.get_by_id(rule_id)

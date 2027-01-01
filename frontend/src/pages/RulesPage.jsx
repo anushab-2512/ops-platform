@@ -1,8 +1,9 @@
 // @ts-check
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { formatTime } from '../utils/format.js';
 
 const EMPTY_FORM = {
   name: '',
@@ -35,6 +36,26 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
   const [editingId, setEditingId] = useState(/** @type {number | null} */ (null));
   const [formError, setFormError] = useState(/** @type {string | null} */ (null));
   const [busy, setBusy] = useState(false);
+  const [outcomeFilter, setOutcomeFilter] = useState('');
+  const [recentEvals, setRecentEvals] = useState(/** @type {Array<Record<string, any>>} */ ([]));
+  const [evalsError, setEvalsError] = useState(/** @type {string | null} */ (null));
+
+  const loadRecentEvals = useCallback(async () => {
+    setEvalsError(null);
+    try {
+      const rows = await api.getRuleEvaluations({
+        outcome: outcomeFilter || undefined,
+        limit: 50,
+      });
+      setRecentEvals(rows);
+    } catch (err) {
+      setEvalsError(err instanceof Error ? err.message : 'Failed to load evaluations.');
+    }
+  }, [outcomeFilter]);
+
+  useEffect(() => {
+    loadRecentEvals();
+  }, [loadRecentEvals, rules]);
 
   const resetForm = () => {
     setForm(EMPTY_FORM);
@@ -333,6 +354,56 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
                       </button>
                     </div>
                   </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="page-header" style={{ marginTop: 24 }}>
+        <h2 className="section-title" style={{ margin: 0 }}>
+          Recent Rule Evaluations ({recentEvals.length})
+        </h2>
+        <div className="btn-row">
+          <select value={outcomeFilter} onChange={(e) => setOutcomeFilter(e.target.value)}>
+            <option value="">All outcomes</option>
+            <option value="matched">matched</option>
+            <option value="not_matched">not_matched</option>
+            <option value="suppressed">suppressed</option>
+          </select>
+          <button type="button" className="btn" onClick={loadRecentEvals}>
+            Refresh Evaluations
+          </button>
+        </div>
+      </div>
+      {evalsError && <ErrorState message={evalsError} onRetry={loadRecentEvals} />}
+      {recentEvals.length === 0 ? (
+        <EmptyState message="No rule evaluations recorded for this filter." />
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Rule</th>
+                <th>Device</th>
+                <th>Event PK</th>
+                <th>Outcome</th>
+                <th>Incident</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentEvals.map((ev) => (
+                <tr key={ev.id}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{formatTime(ev.evaluated_at)}</td>
+                  <td>#{ev.rule_id}</td>
+                  <td><span className="code-inline">{ev.device_id}</span></td>
+                  <td>{ev.event_id ? `#${ev.event_id}` : 'offline check'}</td>
+                  <td><StatusBadge value={ev.outcome} /></td>
+                  <td>{ev.incident_id ? `#${ev.incident_id}` : '—'}</td>
+                  <td>{ev.reason}</td>
                 </tr>
               ))}
             </tbody>

@@ -22,7 +22,10 @@ export function EmptyState({ message }) {
  */
 export function ErrorState({ message, onRetry }) {
   return (
-    <div className="alert-error" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+    <div
+      className="alert-error"
+      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+    >
       <span>{message}</span>
       {onRetry && (
         <button type="button" className="btn" onClick={onRetry}>
@@ -31,16 +34,4 @@ export function ErrorState({ message, onRetry }) {
       )}
     </div>
   );
-}
-
-/**
- * Format an ISO timestamp in readable local time.
- * @param {string | null | undefined} iso
- * @returns {string}
- */
-export function formatTime(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
 }
