@@ -203,7 +203,13 @@ export function Layout({
             >
               Menu
             </button>
-            <div className="brand">Real-Time Operations Platform</div>
+            <div className="brand-group">
+              <div className="brand">
+                <span className="brand-accent">Real-Time</span>{' '}
+                <span className="brand-main">Operations Platform</span>
+              </div>
+              <div className="brand-subtitle">Fleet monitoring and incident response</div>
+            </div>
           </div>
 
           <div className="topbar-controls">

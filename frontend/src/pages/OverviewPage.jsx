@@ -5,6 +5,55 @@ import { StatusBadge } from '../components/StatusBadge.jsx';
 import { formatTime } from '../utils/format.js';
 
 /**
+ * Small inline SVG icon for each overview stat card.
+ * @param {{ kind: 'devices' | 'incidents' | 'events' | 'notifications' }} props
+ */
+function StatCardIcon({ kind }) {
+  const common = {
+    width: 17,
+    height: 17,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: /** @type {'round'} */ ('round'),
+    strokeLinejoin: /** @type {'round'} */ ('round'),
+    'aria-hidden': true,
+  };
+
+  switch (kind) {
+    case 'devices':
+      return (
+        <svg {...common}>
+          <rect x="7" y="7" width="10" height="10" rx="2" />
+          <path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4" />
+        </svg>
+      );
+    case 'incidents':
+      return (
+        <svg {...common}>
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+          <path d="M10 21a2 2 0 0 0 4 0" />
+        </svg>
+      );
+    case 'events':
+      return (
+        <svg {...common}>
+          <path d="M3 12h4l3-7 4 14 3-7h4" />
+        </svg>
+      );
+    case 'notifications':
+      return (
+        <svg {...common}>
+          <path d="M4 6h16v10H8l-4 4V6z" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
+
+/**
  * Operational overview showing summary statistics, recent activity, and component heartbeats.
  *
  * @param {{
@@ -41,16 +90,26 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
 
       {overview && (
         <div className="stats-grid">
-          <div className="card">
-            <div className="stat-label">Devices</div>
+          <div className="card stat-card stat-teal">
+            <div className="stat-header">
+              <div className="stat-label">Devices</div>
+              <span className="stat-icon-box" aria-hidden="true">
+                <StatCardIcon kind="devices" />
+              </span>
+            </div>
             <div className="stat-value">{overview.devices.total}</div>
             <div className="stat-sub">
               Online {overview.devices.online} · Offline {overview.devices.offline} · Unknown{' '}
               {overview.devices.unknown}
             </div>
           </div>
-          <div className="card">
-            <div className="stat-label">Active incidents</div>
+          <div className="card stat-card stat-pink">
+            <div className="stat-header">
+              <div className="stat-label">Active Incidents</div>
+              <span className="stat-icon-box" aria-hidden="true">
+                <StatCardIcon kind="incidents" />
+              </span>
+            </div>
             <div className="stat-value">
               {overview.incidents.open + overview.incidents.acknowledged}
             </div>
@@ -59,8 +118,13 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
               {overview.incidents.resolved}
             </div>
           </div>
-          <div className="card">
-            <div className="stat-label">Event Queue</div>
+          <div className="card stat-card stat-purple">
+            <div className="stat-header">
+              <div className="stat-label">Event Queue</div>
+              <span className="stat-icon-box" aria-hidden="true">
+                <StatCardIcon kind="events" />
+              </span>
+            </div>
             <div className="stat-value">{overview.events.pending}</div>
             <div className="stat-sub">
               Done {overview.events.done} · Dead {overview.events.dead} · Rejected{' '}
@@ -70,8 +134,13 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
               )}
             </div>
           </div>
-          <div className="card">
-            <div className="stat-label">Notifications</div>
+          <div className="card stat-card stat-blue">
+            <div className="stat-header">
+              <div className="stat-label">Notifications</div>
+              <span className="stat-icon-box" aria-hidden="true">
+                <StatCardIcon kind="notifications" />
+              </span>
+            </div>
             <div className="stat-value">{overview.notifications.sent}</div>
             <div className="stat-sub">
               Pending {overview.notifications.pending} · Failed {overview.notifications.failed} ·
