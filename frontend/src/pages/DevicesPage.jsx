@@ -1,4 +1,5 @@
 // @ts-check
+import { PayloadView } from '../components/PayloadView.jsx';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { formatTime } from '../utils/format.js';
@@ -19,7 +20,10 @@ export function DevicesPage({ devices, loading, error, onRefresh }) {
   return (
     <div>
       <div className="page-header">
-        <h1>Devices ({devices.length})</h1>
+        <div>
+          <h1>Devices ({devices.length})</h1>
+          <p className="page-subtitle">Current device status, reachability, and latest readings.</p>
+        </div>
         <button type="button" className="btn" onClick={onRefresh}>
           Refresh
         </button>
@@ -30,7 +34,7 @@ export function DevicesPage({ devices, loading, error, onRefresh }) {
       {devices.length === 0 ? (
         <EmptyState message="No devices registered yet." />
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap table-scroll">
           <table>
             <thead>
               <tr>
@@ -40,28 +44,26 @@ export function DevicesPage({ devices, loading, error, onRefresh }) {
                 <th>Status</th>
                 <th>Last Seen (Server)</th>
                 <th>Last Event (Device)</th>
-                <th>Latest Payload</th>
+                <th className="col-payload">Latest Reading</th>
               </tr>
             </thead>
             <tbody>
               {devices.map((dev) => (
                 <tr key={dev.id}>
-                  <td>
+                  <td className="nowrap">
                     <div><strong>{dev.id}</strong></div>
                     <div className="muted">{dev.name}</div>
                   </td>
-                  <td>
+                  <td className="nowrap">
                     <div>{dev.location_name}</div>
                     <div className="muted">{dev.location_code}</div>
                   </td>
-                  <td><span className="code-inline">{dev.device_type}</span></td>
-                  <td><StatusBadge value={dev.status} /></td>
-                  <td>{formatTime(dev.last_seen_at)}</td>
-                  <td>{formatTime(dev.last_event_at)}</td>
-                  <td>
-                    <span className="code-inline">
-                      {dev.last_payload ? JSON.stringify(dev.last_payload) : '—'}
-                    </span>
+                  <td className="nowrap"><span className="code-inline">{dev.device_type}</span></td>
+                  <td className="nowrap"><StatusBadge value={dev.status} /></td>
+                  <td className="nowrap">{formatTime(dev.last_seen_at)}</td>
+                  <td className="nowrap">{formatTime(dev.last_event_at)}</td>
+                  <td className="col-payload">
+                    <PayloadView payload={dev.last_payload} />
                   </td>
                 </tr>
               ))}

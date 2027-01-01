@@ -1,6 +1,7 @@
 // @ts-check
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client.js';
+import { PayloadView } from '../components/PayloadView.jsx';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { formatTime } from '../utils/format.js';
@@ -48,7 +49,12 @@ export function LiveEventsPage({ events, loading, error, onRefresh }) {
   return (
     <div>
       <div className="page-header">
-        <h1>Live Events ({events.length})</h1>
+        <div>
+          <h1>Live Events ({events.length})</h1>
+          <p className="page-subtitle">
+            Showing the latest 120 events. Click any row to inspect its rule evaluations.
+          </p>
+        </div>
         <button type="button" className="btn" onClick={onRefresh}>
           Refresh
         </button>
@@ -60,7 +66,7 @@ export function LiveEventsPage({ events, loading, error, onRefresh }) {
         <EmptyState message="No events ingested yet. Start the simulator or send a batch to POST /api/v1/events." />
       ) : (
         <div className="split">
-          <div className="table-wrap">
+          <div className="table-wrap table-scroll">
             <table>
               <thead>
                 <tr>
@@ -68,25 +74,22 @@ export function LiveEventsPage({ events, loading, error, onRefresh }) {
                   <th>Device</th>
                   <th>Type</th>
                   <th>Status</th>
-                  <th>Payload</th>
+                  <th className="col-payload">Reading</th>
                 </tr>
               </thead>
               <tbody>
                 {events.map((ev) => (
                   <tr
                     key={ev.event_id}
-                    className="clickable"
-                    style={selectedEvent?.event_id === ev.event_id ? { background: '#eff6ff' } : undefined}
+                    className={`clickable ${selectedEvent?.event_id === ev.event_id ? 'selected' : ''}`}
                     onClick={() => setSelectedEvent(ev)}
                   >
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatTime(ev.received_at)}</td>
-                    <td><span className="code-inline">{ev.device_id}</span></td>
-                    <td>{ev.type}</td>
-                    <td><StatusBadge value={ev.status} /></td>
-                    <td>
-                      <span className="code-inline">
-                        {ev.payload ? JSON.stringify(ev.payload) : '{}'}
-                      </span>
+                    <td className="nowrap">{formatTime(ev.received_at)}</td>
+                    <td className="nowrap"><span className="code-inline">{ev.device_id}</span></td>
+                    <td className="nowrap">{ev.type}</td>
+                    <td className="nowrap"><StatusBadge value={ev.status} /></td>
+                    <td className="col-payload">
+                      <PayloadView payload={ev.payload} />
                     </td>
                   </tr>
                 ))}
@@ -94,18 +97,18 @@ export function LiveEventsPage({ events, loading, error, onRefresh }) {
             </table>
           </div>
 
-          <div className="card">
-            <h2 style={{ margin: '0 0 8px', fontSize: 15 }}>Rule Evaluations</h2>
+          <div className="card detail-card">
+            <h2 className="card-title">Rule Evaluations</h2>
             {!selectedEvent ? (
               <div className="muted">
                 Select any event row to see why an incident was or was not created (matched, not matched, or suppressed).
               </div>
             ) : (
               <div>
-                <div className="muted" style={{ marginBottom: 10 }}>
-                  Event <span className="code-inline">{selectedEvent.event_id}</span> on{' '}
-                  <span className="code-inline">{selectedEvent.device_id}</span> · Occurred{' '}
-                  {formatTime(selectedEvent.occurred_at)}
+                <div className="muted" style={{ marginBottom: 12 }}>
+                  <span className="code-inline">{selectedEvent.device_id}</span> ·{' '}
+                  <span className="code-inline">{selectedEvent.event_id}</span>
+                  <div>Occurred {formatTime(selectedEvent.occurred_at)}</div>
                 </div>
                 {evalsError && <ErrorState message={evalsError} />}
                 {evalsLoading && evals.length === 0 ? (
@@ -115,23 +118,23 @@ export function LiveEventsPage({ events, loading, error, onRefresh }) {
                     No evaluations recorded yet (event may still be pending processing or no rules target this device).
                   </div>
                 ) : (
-                  <div className="table-wrap">
+                  <div className="table-wrap table-scroll">
                     <table>
                       <thead>
                         <tr>
                           <th>Rule</th>
                           <th>Outcome</th>
                           <th>Incident</th>
-                          <th>Reason</th>
+                          <th className="col-reason">Reason</th>
                         </tr>
                       </thead>
                       <tbody>
                         {evals.map((row) => (
                           <tr key={row.id}>
-                            <td>#{row.rule_id}</td>
-                            <td><StatusBadge value={row.outcome} /></td>
-                            <td>{row.incident_id ? `#${row.incident_id}` : '—'}</td>
-                            <td>{row.reason}</td>
+                            <td className="nowrap">#{row.rule_id}</td>
+                            <td className="nowrap"><StatusBadge value={row.outcome} /></td>
+                            <td className="nowrap">{row.incident_id ? `#${row.incident_id}` : '—'}</td>
+                            <td className="col-reason">{row.reason}</td>
                           </tr>
                         ))}
                       </tbody>

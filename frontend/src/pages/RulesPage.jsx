@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
-import { formatTime } from '../utils/format.js';
+import { formatOperator, formatTime } from '../utils/format.js';
 
 const EMPTY_FORM = {
   name: '',
@@ -21,7 +21,7 @@ const EMPTY_FORM = {
 };
 
 /**
- * Rules management page: create, edit, enable, and disable rules.
+ * Rules management page: create, edit, enable, disable rules, and inspect recent evaluations.
  *
  * @param {{
  *   rules: Array<Record<string, any>>,
@@ -77,7 +77,10 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
       device_id: rule.device_id || '',
       metric_key: rule.metric_key || 'temperature',
       operator: rule.operator || 'gt',
-      threshold_value: rule.threshold_value !== null && rule.threshold_value !== undefined ? String(rule.threshold_value) : '75',
+      threshold_value:
+        rule.threshold_value !== null && rule.threshold_value !== undefined
+          ? String(rule.threshold_value)
+          : '75',
       event_type: rule.event_type || 'error',
       offline_after_seconds: rule.offline_after_seconds ? String(rule.offline_after_seconds) : '120',
     });
@@ -148,7 +151,10 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
   return (
     <div>
       <div className="page-header">
-        <h1>Rules ({rules.length})</h1>
+        <div>
+          <h1>Rules ({rules.length})</h1>
+          <p className="page-subtitle">Define threshold, event type, and offline silence rules.</p>
+        </div>
         <button type="button" className="btn" onClick={onRefresh}>
           Refresh
         </button>
@@ -156,23 +162,24 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
 
       {error && <ErrorState message={error} onRetry={onRefresh} />}
 
-      <form className="card" style={{ marginBottom: 16 }} onSubmit={handleSubmit}>
-        <h2 style={{ margin: '0 0 12px', fontSize: 15 }}>
+      <form className="card" style={{ marginBottom: 20 }} onSubmit={handleSubmit}>
+        <h2 className="card-title">
           {editingId !== null ? `Edit Rule #${editingId}` : 'Create Rule'}
         </h2>
         {formError && <div className="alert-error">{formError}</div>}
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="rule-name">Name</label>
+            <label htmlFor="rule-name">Rule name</label>
             <input
               id="rule-name"
               required
+              placeholder="e.g. High Temperature"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </div>
           <div className="field">
-            <label htmlFor="rule-type">Type</label>
+            <label htmlFor="rule-type">Rule type</label>
             <select
               id="rule-type"
               disabled={editingId !== null}
@@ -198,7 +205,7 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
             </select>
           </div>
           <div className="field">
-            <label htmlFor="rule-location">Location (optional)</label>
+            <label htmlFor="rule-location">Location filter (optional)</label>
             <select
               id="rule-location"
               value={form.location_id}
@@ -213,7 +220,7 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
             </select>
           </div>
           <div className="field">
-            <label htmlFor="rule-device">Device ID (optional)</label>
+            <label htmlFor="rule-device">Device ID filter (optional)</label>
             <input
               id="rule-device"
               placeholder="All devices"
@@ -229,6 +236,7 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
                 <input
                   id="rule-metric"
                   required
+                  placeholder="e.g. temperature"
                   value={form.metric_key}
                   onChange={(e) => setForm({ ...form, metric_key: e.target.value })}
                 />
@@ -248,7 +256,7 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="rule-thresh">Threshold</label>
+                <label htmlFor="rule-thresh">Threshold value</label>
                 <input
                   id="rule-thresh"
                   type="number"
@@ -267,6 +275,7 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
               <input
                 id="rule-event-type"
                 required
+                placeholder="e.g. error"
                 value={form.event_type}
                 onChange={(e) => setForm({ ...form, event_type: e.target.value })}
               />
@@ -293,7 +302,7 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
           </button>
           {editingId !== null && (
             <button type="button" className="btn" onClick={resetForm}>
-              Cancel
+              Cancel Edit
             </button>
           )}
         </div>
@@ -302,7 +311,7 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
       {rules.length === 0 ? (
         <EmptyState message="No rules defined yet." />
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap table-scroll">
           <table>
             <thead>
               <tr>
@@ -318,16 +327,16 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
             <tbody>
               {rules.map((r) => (
                 <tr key={r.id}>
-                  <td>#{r.id}</td>
+                  <td className="nowrap">#{r.id}</td>
                   <td>
                     <div><strong>{r.name}</strong></div>
                     {r.description && <div className="muted">{r.description}</div>}
                   </td>
-                  <td><span className="code-inline">{r.rule_type}</span></td>
-                  <td>
+                  <td className="nowrap"><span className="code-inline">{r.rule_type}</span></td>
+                  <td className="nowrap">
                     {r.rule_type === 'threshold' && (
                       <span className="code-inline">
-                        {r.metric_key} {r.operator} {r.threshold_value}
+                        {r.metric_key} {formatOperator(r.operator)} {r.threshold_value}
                       </span>
                     )}
                     {r.rule_type === 'event_type' && (
@@ -337,16 +346,20 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
                       <span className="code-inline">silent &gt;= {r.offline_after_seconds}s</span>
                     )}
                   </td>
-                  <td><StatusBadge value={r.severity} /></td>
-                  <td><StatusBadge value={r.enabled ? 'enabled' : 'disabled'} /></td>
-                  <td>
+                  <td className="nowrap"><StatusBadge value={r.severity} /></td>
+                  <td className="nowrap"><StatusBadge value={r.enabled ? 'enabled' : 'disabled'} /></td>
+                  <td className="nowrap">
                     <div className="btn-row">
-                      <button type="button" className="btn" onClick={() => startEdit(r)}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => startEdit(r)}
+                      >
                         Edit
                       </button>
                       <button
                         type="button"
-                        className={`btn ${r.enabled ? 'btn-danger' : ''}`}
+                        className={`btn btn-sm ${r.enabled ? 'btn-danger' : ''}`}
                         disabled={busy}
                         onClick={() => handleToggle(r)}
                       >
@@ -361,18 +374,20 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
         </div>
       )}
 
-      <div className="page-header" style={{ marginTop: 24 }}>
-        <h2 className="section-title" style={{ margin: 0 }}>
-          Recent Rule Evaluations ({recentEvals.length})
-        </h2>
+      <div className="section-header">
+        <h2 className="section-title">Recent Rule Evaluations ({recentEvals.length})</h2>
         <div className="btn-row">
-          <select value={outcomeFilter} onChange={(e) => setOutcomeFilter(e.target.value)}>
+          <select
+            aria-label="Filter evaluations by outcome"
+            value={outcomeFilter}
+            onChange={(e) => setOutcomeFilter(e.target.value)}
+          >
             <option value="">All outcomes</option>
             <option value="matched">matched</option>
             <option value="not_matched">not_matched</option>
             <option value="suppressed">suppressed</option>
           </select>
-          <button type="button" className="btn" onClick={loadRecentEvals}>
+          <button type="button" className="btn btn-sm" onClick={loadRecentEvals}>
             Refresh Evaluations
           </button>
         </div>
@@ -381,29 +396,29 @@ export function RulesPage({ rules, locations, loading, error, onRefresh }) {
       {recentEvals.length === 0 ? (
         <EmptyState message="No rule evaluations recorded for this filter." />
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap table-scroll">
           <table>
             <thead>
               <tr>
                 <th>Time</th>
                 <th>Rule</th>
                 <th>Device</th>
-                <th>Event PK</th>
+                <th>Event</th>
                 <th>Outcome</th>
                 <th>Incident</th>
-                <th>Reason</th>
+                <th className="col-reason">Reason</th>
               </tr>
             </thead>
             <tbody>
               {recentEvals.map((ev) => (
                 <tr key={ev.id}>
-                  <td style={{ whiteSpace: 'nowrap' }}>{formatTime(ev.evaluated_at)}</td>
-                  <td>#{ev.rule_id}</td>
-                  <td><span className="code-inline">{ev.device_id}</span></td>
-                  <td>{ev.event_id ? `#${ev.event_id}` : 'offline check'}</td>
-                  <td><StatusBadge value={ev.outcome} /></td>
-                  <td>{ev.incident_id ? `#${ev.incident_id}` : '—'}</td>
-                  <td>{ev.reason}</td>
+                  <td className="nowrap">{formatTime(ev.evaluated_at)}</td>
+                  <td className="nowrap">#{ev.rule_id}</td>
+                  <td className="nowrap"><span className="code-inline">{ev.device_id}</span></td>
+                  <td className="nowrap">{ev.event_id ? `#${ev.event_id}` : 'offline check'}</td>
+                  <td className="nowrap"><StatusBadge value={ev.outcome} /></td>
+                  <td className="nowrap">{ev.incident_id ? `#${ev.incident_id}` : '—'}</td>
+                  <td className="col-reason">{ev.reason}</td>
                 </tr>
               ))}
             </tbody>

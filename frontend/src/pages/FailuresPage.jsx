@@ -69,7 +69,10 @@ export function FailuresPage({
   return (
     <div>
       <div className="page-header">
-        <h1>Failures</h1>
+        <div>
+          <h1>Failures</h1>
+          <p className="page-subtitle">Inspect dead events, rejected payloads, and failed notifications.</p>
+        </div>
         <button type="button" className="btn" onClick={onRefresh}>
           Refresh
         </button>
@@ -110,7 +113,7 @@ export function FailuresPage({
         (deadEvents.length === 0 ? (
           <EmptyState message="No dead events." />
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap table-scroll">
             <table>
               <thead>
                 <tr>
@@ -118,22 +121,22 @@ export function FailuresPage({
                   <th>Device</th>
                   <th>Event ID</th>
                   <th>Attempts</th>
-                  <th>Last Error</th>
+                  <th className="col-reason">Last Error</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {deadEvents.map((ev) => (
                   <tr key={ev.id}>
-                    <td>#{ev.id}</td>
-                    <td><span className="code-inline">{ev.device_id}</span></td>
-                    <td><span className="code-inline">{ev.event_id}</span></td>
-                    <td>{ev.attempt_count}</td>
-                    <td>{ev.last_error || '—'}</td>
-                    <td>
+                    <td className="nowrap">#{ev.id}</td>
+                    <td className="nowrap"><span className="code-inline">{ev.device_id}</span></td>
+                    <td className="nowrap"><span className="code-inline">{ev.event_id}</span></td>
+                    <td className="nowrap">{ev.attempt_count}</td>
+                    <td className="col-reason">{ev.last_error || '—'}</td>
+                    <td className="nowrap">
                       <button
                         type="button"
-                        className="btn btn-primary"
+                        className="btn btn-sm btn-primary"
                         onClick={() => handleRetryEvent(ev.id)}
                       >
                         Retry
@@ -150,25 +153,29 @@ export function FailuresPage({
         (rejectedEvents.length === 0 ? (
           <EmptyState message="No rejected events." />
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap table-scroll">
             <table>
               <thead>
                 <tr>
                   <th>Time</th>
                   <th>Device</th>
                   <th>Event ID</th>
-                  <th>Reason</th>
+                  <th className="col-reason">Reason</th>
                   <th>Truncated</th>
                 </tr>
               </thead>
               <tbody>
                 {rejectedEvents.map((r) => (
                   <tr key={r.id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatTime(r.received_at)}</td>
-                    <td>{r.device_id ? <span className="code-inline">{r.device_id}</span> : 'unauthenticated'}</td>
-                    <td>{r.event_id ? <span className="code-inline">{r.event_id}</span> : '—'}</td>
-                    <td>{r.reason}</td>
-                    <td>{r.is_truncated ? 'Yes' : 'No'}</td>
+                    <td className="nowrap">{formatTime(r.received_at)}</td>
+                    <td className="nowrap">
+                      {r.device_id ? <span className="code-inline">{r.device_id}</span> : 'unauthenticated'}
+                    </td>
+                    <td className="nowrap">
+                      {r.event_id ? <span className="code-inline">{r.event_id}</span> : '—'}
+                    </td>
+                    <td className="col-reason">{r.reason}</td>
+                    <td className="nowrap">{r.is_truncated ? 'Yes' : 'No'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -180,7 +187,7 @@ export function FailuresPage({
         (failedNotifs.length === 0 ? (
           <EmptyState message="No failed or dead notifications." />
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap table-scroll">
             <table>
               <thead>
                 <tr>
@@ -189,23 +196,23 @@ export function FailuresPage({
                   <th>Destination</th>
                   <th>Status</th>
                   <th>Attempts</th>
-                  <th>Last Error</th>
+                  <th className="col-reason">Last Error</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {failedNotifs.map((n) => (
                   <tr key={n.id}>
-                    <td>#{n.id}</td>
-                    <td>#{n.incident_id}</td>
-                    <td>{n.destination}</td>
-                    <td><StatusBadge value={n.status} /></td>
-                    <td>{n.attempt_count}</td>
-                    <td>{n.last_error || '—'}</td>
-                    <td>
+                    <td className="nowrap">#{n.id}</td>
+                    <td className="nowrap">#{n.incident_id}</td>
+                    <td className="nowrap">{n.destination}</td>
+                    <td className="nowrap"><StatusBadge value={n.status} /></td>
+                    <td className="nowrap">{n.attempt_count}</td>
+                    <td className="col-reason">{n.last_error || '—'}</td>
+                    <td className="nowrap">
                       <button
                         type="button"
-                        className="btn btn-primary"
+                        className="btn btn-sm btn-primary"
                         onClick={() => handleRetryNotif(n.id)}
                       >
                         Retry

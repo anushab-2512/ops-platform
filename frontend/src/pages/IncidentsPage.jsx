@@ -1,12 +1,13 @@
 // @ts-check
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from '../api/client.js';
+import { PayloadView } from '../components/PayloadView.jsx';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { formatTime } from '../utils/format.js';
 
 /**
- * Incidents list, detail view (linked events + rule evaluations), and ack/resolve actions.
+ * Incidents list, detail view (linked events, rule evaluations, notifications), and ack/resolve actions.
  *
  * @param {{
  *   incidents: Array<Record<string, any>>,
@@ -92,9 +93,16 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
   return (
     <div>
       <div className="page-header">
-        <h1>Incidents ({filtered.length})</h1>
+        <div>
+          <h1>Incidents ({filtered.length})</h1>
+          <p className="page-subtitle">Click an incident to inspect linked events, rule evaluations, and notifications.</p>
+        </div>
         <div className="btn-row">
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <select
+            aria-label="Filter incidents by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
             <option value="">All statuses</option>
             <option value="open">Open</option>
             <option value="acknowledged">Acknowledged</option>
@@ -117,7 +125,7 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
         <EmptyState message="No incidents match the current filter." />
       ) : (
         <div className="split">
-          <div className="table-wrap">
+          <div className="table-wrap table-scroll">
             <table>
               <thead>
                 <tr>
@@ -133,38 +141,37 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
                 {filtered.map((inc) => (
                   <tr
                     key={inc.id}
-                    className="clickable"
-                    style={selectedId === inc.id ? { background: '#eff6ff' } : undefined}
+                    className={`clickable ${selectedId === inc.id ? 'selected' : ''}`}
                     onClick={() => {
                       setSelectedId(inc.id);
                       setActionMessage(null);
                     }}
                   >
-                    <td>#{inc.id}</td>
+                    <td className="nowrap">#{inc.id}</td>
                     <td>
                       <div><strong>{inc.title}</strong></div>
-                      <div className="muted">{inc.device_id}</div>
+                      <div className="muted nowrap">{inc.device_id}</div>
                     </td>
-                    <td><StatusBadge value={inc.severity} /></td>
-                    <td><StatusBadge value={inc.status} /></td>
-                    <td>{inc.occurrence_count}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatTime(inc.opened_at)}</td>
+                    <td className="nowrap"><StatusBadge value={inc.severity} /></td>
+                    <td className="nowrap"><StatusBadge value={inc.status} /></td>
+                    <td className="nowrap">{inc.occurrence_count}</td>
+                    <td className="nowrap">{formatTime(inc.opened_at)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          <div className="card">
+          <div className="card detail-card">
             {selectedId === null ? (
-              <div className="muted">Select an incident to inspect linked events and rule evaluations.</div>
+              <div className="muted">Select an incident to inspect linked events, rule evaluations, and notifications.</div>
             ) : detailLoading && !detail ? (
               <LoadingState label="Loading details..." />
             ) : detail ? (
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: 10 }}>
+                <div className="detail-header">
                   <div>
-                    <h2 style={{ margin: '0 0 6px' }}>#{detail.id} — {detail.title}</h2>
+                    <h2 className="detail-title">#{detail.id} — {detail.title}</h2>
                     <div className="btn-row">
                       <StatusBadge value={detail.status} />
                       <StatusBadge value={detail.severity} />
@@ -173,7 +180,7 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
                   <div className="btn-row">
                     <button
                       type="button"
-                      className="btn"
+                      className="btn btn-sm"
                       disabled={busy || detail.status !== 'open'}
                       onClick={() => handleAction('ack', detail.id)}
                     >
@@ -181,7 +188,7 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
                     </button>
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="btn btn-sm btn-primary"
                       disabled={busy || detail.status === 'resolved'}
                       onClick={() => handleAction('resolve', detail.id)}
                     >
@@ -190,32 +197,35 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
                   </div>
                 </div>
 
-                <p style={{ marginTop: 12 }}>{detail.summary}</p>
-                <div className="muted">
-                  Opened: {formatTime(detail.opened_at)} · Acknowledged:{' '}
-                  {formatTime(detail.acknowledged_at)} · Resolved: {formatTime(detail.resolved_at)} ·
-                  Recovered: {formatTime(detail.recovered_at)}
+                <p style={{ margin: '12px 0 6px' }}>{detail.summary}</p>
+                <div className="detail-meta">
+                  <span>Opened: {formatTime(detail.opened_at)}</span>
+                  <span>Acknowledged: {formatTime(detail.acknowledged_at)}</span>
+                  <span>Resolved: {formatTime(detail.resolved_at)}</span>
+                  <span>Recovered: {formatTime(detail.recovered_at)}</span>
                 </div>
 
                 <h3 className="section-title">Linked Events ({detail.events.length})</h3>
                 {detail.events.length === 0 ? (
                   <div className="muted">No events linked (offline silence incident).</div>
                 ) : (
-                  <div className="table-wrap">
+                  <div className="table-wrap table-scroll">
                     <table>
                       <thead>
                         <tr>
                           <th>Reason</th>
                           <th>Occurred</th>
-                          <th>Payload</th>
+                          <th className="col-payload">Reading</th>
                         </tr>
                       </thead>
                       <tbody>
                         {detail.events.map((ev) => (
                           <tr key={ev.id}>
-                            <td><StatusBadge value={ev.link_reason} /></td>
-                            <td style={{ whiteSpace: 'nowrap' }}>{formatTime(ev.occurred_at)}</td>
-                            <td><span className="code-inline">{JSON.stringify(ev.payload)}</span></td>
+                            <td className="nowrap"><StatusBadge value={ev.link_reason} /></td>
+                            <td className="nowrap">{formatTime(ev.occurred_at)}</td>
+                            <td className="col-payload">
+                              <PayloadView payload={ev.payload} />
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -227,21 +237,21 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
                 {detail.evaluations.length === 0 ? (
                   <div className="muted">No evaluations recorded.</div>
                 ) : (
-                  <div className="table-wrap">
+                  <div className="table-wrap table-scroll">
                     <table>
                       <thead>
                         <tr>
                           <th>Outcome</th>
-                          <th>Reason</th>
+                          <th className="col-reason">Reason</th>
                           <th>Time</th>
                         </tr>
                       </thead>
                       <tbody>
                         {detail.evaluations.map((ev) => (
                           <tr key={ev.id}>
-                            <td><StatusBadge value={ev.outcome} /></td>
-                            <td>{ev.reason}</td>
-                            <td style={{ whiteSpace: 'nowrap' }}>{formatTime(ev.evaluated_at)}</td>
+                            <td className="nowrap"><StatusBadge value={ev.outcome} /></td>
+                            <td className="col-reason">{ev.reason}</td>
+                            <td className="nowrap">{formatTime(ev.evaluated_at)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -264,22 +274,20 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
                           <th>Operator</th>
                           <th>Status</th>
                           <th>Attempts</th>
-                          <th>Sent / Error</th>
+                          <th className="col-reason">Sent / Error</th>
                         </tr>
                       </thead>
                       <tbody>
                         {detail.notifications.map((n) => (
                           <tr key={n.id}>
-                            <td>
+                            <td className="nowrap">
                               <div><strong>{n.operator_name}</strong></div>
                               <div className="muted">{n.destination}</div>
                             </td>
-                            <td><StatusBadge value={n.status} /></td>
-                            <td>{n.attempt_count}</td>
-                            <td>
-                              {n.sent_at
-                                ? formatTime(n.sent_at)
-                                : n.last_error || '—'}
+                            <td className="nowrap"><StatusBadge value={n.status} /></td>
+                            <td className="nowrap">{n.attempt_count}</td>
+                            <td className="col-reason">
+                              {n.sent_at ? formatTime(n.sent_at) : n.last_error || '—'}
                             </td>
                           </tr>
                         ))}

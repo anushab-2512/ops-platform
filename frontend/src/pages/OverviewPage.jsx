@@ -28,7 +28,10 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
   return (
     <div>
       <div className="page-header">
-        <h1>Overview</h1>
+        <div>
+          <h1>Overview</h1>
+          <p className="page-subtitle">Fleet summary, recent activity, and process heartbeats.</p>
+        </div>
         <button type="button" className="btn" onClick={onRefresh}>
           Refresh
         </button>
@@ -78,27 +81,29 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
         </div>
       )}
 
-      <h2 className="section-title">Recent Activity</h2>
+      <div className="section-header">
+        <h2 className="section-title">Recent Activity</h2>
+      </div>
       {activity.length === 0 ? (
         <EmptyState message="No recent activity recorded yet." />
       ) : (
-        <div className="table-wrap" style={{ marginBottom: 20 }}>
+        <div className="table-wrap table-scroll">
           <table>
             <thead>
               <tr>
                 <th>Time</th>
                 <th>Category</th>
                 <th>Action</th>
-                <th>Summary</th>
+                <th className="col-reason">Summary</th>
               </tr>
             </thead>
             <tbody>
               {activity.map((item) => (
                 <tr key={item.id}>
-                  <td style={{ whiteSpace: 'nowrap' }}>{formatTime(item.created_at)}</td>
-                  <td><StatusBadge value={item.category} /></td>
-                  <td><span className="code-inline">{item.action}</span></td>
-                  <td>{item.summary}</td>
+                  <td className="nowrap">{formatTime(item.created_at)}</td>
+                  <td className="nowrap"><StatusBadge value={item.category} /></td>
+                  <td className="nowrap"><span className="code-inline">{item.action}</span></td>
+                  <td className="col-reason">{item.summary}</td>
                 </tr>
               ))}
             </tbody>
@@ -108,14 +113,12 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
 
       {overview && (
         <>
-          <div className="page-header" style={{ marginTop: 8, marginBottom: 8 }}>
-            <h2 className="section-title" style={{ margin: 0 }}>
-              Component Heartbeats
-            </h2>
+          <div className="section-header">
+            <h2 className="section-title">Component Heartbeats</h2>
             {stoppedCount > 0 && (
               <button
                 type="button"
-                className="btn"
+                className="btn btn-sm"
                 onClick={() => setShowAllHeartbeats((prev) => !prev)}
               >
                 {showAllHeartbeats ? 'Hide stopped' : `Show all (${stoppedCount} stopped)`}
@@ -127,7 +130,7 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
           ) : visibleHeartbeats.length === 0 ? (
             <EmptyState message="No active instances. Click Show all to view stopped instances." />
           ) : (
-            <div className="table-wrap">
+            <div className="table-wrap table-scroll">
               <table>
                 <thead>
                   <tr>
@@ -142,12 +145,14 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
                 <tbody>
                   {visibleHeartbeats.map((hb) => (
                     <tr key={`${hb.component}:${hb.instance_id}`}>
-                      <td><span className="code-inline">{hb.component}</span></td>
-                      <td>{hb.instance_id}</td>
-                      <td><StatusBadge value={hb.status} /></td>
-                      <td>{typeof hb.age_seconds === 'number' ? `${hb.age_seconds}s` : '—'}</td>
-                      <td>{formatTime(hb.last_heartbeat_at)}</td>
-                      <td>{formatTime(hb.uptime_since)}</td>
+                      <td className="nowrap"><span className="code-inline">{hb.component}</span></td>
+                      <td className="nowrap">{hb.instance_id}</td>
+                      <td className="nowrap"><StatusBadge value={hb.status} /></td>
+                      <td className="nowrap">
+                        {typeof hb.age_seconds === 'number' ? `${hb.age_seconds}s` : '—'}
+                      </td>
+                      <td className="nowrap">{formatTime(hb.last_heartbeat_at)}</td>
+                      <td className="nowrap">{formatTime(hb.uptime_since)}</td>
                     </tr>
                   ))}
                 </tbody>
