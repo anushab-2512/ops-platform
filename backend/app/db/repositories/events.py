@@ -1,0 +1,53 @@
+"""Repository helpers for events, rejected events, activity log, and change feed."""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from backend.app.db.models import ActivityLog, ChangeFeed, Event, RejectedEvent
+
+_MYSQL_DUPLICATE_KEY_ERRNO = 1062
+
+
+class EventRepository:
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def count_pending_events(self) -> int:
+        stmt = select(func.count()).select_from(Event).where(Event.status == "pending")
+        return int(self.session.scalar(stmt) or 0)
+
+    def insert_event_or_duplicate(self, event: Event) -> bool:
+        """Insert one event using a savepoint.
+
+        Returns True when inserted, False when rejected by UNIQUE(device_id, event_id).
+        """
+        savepoint = self.session.begin_nested()
+        try:
+            self.session.add(event)
+            self.session.flush()
+            savepoint.commit()
+            return True
+        except IntegrityError as exc:
+            savepoint.rollback()
+            orig_args = getattr(exc.orig, "args", ())
+            if orig_args and orig_args[0] == _MYSQL_DUPLICATE_KEY_ERRNO:
+                return False
+            raise
+
+    def add_rejected_event(self, rejected: RejectedEvent) -> RejectedEvent:
+        self.session.add(rejected)
+        self.session.flush()
+        return rejected
+
+    def add_activity(self, entry: ActivityLog) -> ActivityLog:
+        self.session.add(entry)
+        self.session.flush()
+        return entry
+
+    def add_change(self, entry: ChangeFeed) -> ChangeFeed:
+        self.session.add(entry)
+        self.session.flush()
+        return entry

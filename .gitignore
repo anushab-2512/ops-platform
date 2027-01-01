@@ -10,8 +10,10 @@ venv/
 .env
 *.local.env
 
-# Simulator offline buffer & runtime logs
+# Simulator offline buffer, local keys & runtime logs
 simulator/buffer/
+simulator/device_keys.local.json
+*.local.json
 *.log
 
 # Frontend
