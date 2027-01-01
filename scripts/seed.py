@@ -15,7 +15,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from sqlalchemy import select
 
-from backend.app.core.security import generate_api_key, hash_api_key
+from backend.app.core.security import (
+    generate_api_key,
+    hash_api_key,
+    resolve_seed_device_keys,
+)
 from backend.app.db.models import (
     Device,
     Location,
@@ -142,10 +146,14 @@ def seed() -> dict[str, str]:
                 if exists is None:
                     session.add(OperatorLocation(operator_id=op.id, location_id=loc.id))
 
+        configured_keys = resolve_seed_device_keys([d["id"] for d in DEVICES])
         for dev_data in DEVICES:
             dev = session.get(Device, dev_data["id"])
             if dev is None:
-                raw_key = generate_api_key()
+                if configured_keys is not None and dev_data["id"] in configured_keys:
+                    raw_key = configured_keys[dev_data["id"]]
+                else:
+                    raw_key = generate_api_key()
                 dev = Device(
                     id=dev_data["id"],
                     name=dev_data["name"],

@@ -55,3 +55,31 @@ Serve behind Nginx or Caddy terminating TLS (HTTPS):
 - **High-throughput ingestion path:** when MySQL write throughput saturates (e.g., > 5k–10k events/s sustained), add Redis/Kafka in front of ingestion and partition/shard `events` by time or tenant.
 - **SSE fan-out:** when hundreds of operators watch live dashboards simultaneously, replace per-connection MySQL polling with a single DB tailer broadcasting via in-memory pub/sub (or Redis pub/sub across API replicas).
 - **Clock skew / multi-instance heartbeats:** use MySQL `UTC_TIMESTAMP(6)` for heartbeat timestamps across hosts and configure `heartbeat_stale_seconds` carefully for rolling deploys.
+
+## 7. Railway trial deployment (two services)
+
+This repository includes Railway-only deployment files (`Dockerfile`, `.dockerignore`, `railway.toml`, `scripts/run_railway.py`). Local Windows development remains completely Docker-free and unchanged.
+
+**Architecture:**
+1. **MySQL** service (Railway managed MySQL 8 with persistent volume).
+2. **App** service (one container built from `Dockerfile`): serves the built React dashboard (`VITE_API_URL="/"`, producing relative same-origin URLs) and FastAPI API on the single public `$PORT`, runs `alembic upgrade head` and idempotent `scripts/seed.py` on startup, and supervises `api`, `notifier` (bound to `127.0.0.1:8001` only), `processor`, `offline_checker`, `dispatcher`, and optional `simulator`.
+
+**Protection:**
+- When `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD` are set, HTTP Basic Auth protects the dashboard, assets, all operator APIs, `/metrics`, `/health/ready`, `/api/v1/stream` (SSE works automatically on the same origin), and `/api/v1/notifier/admin/*`.
+- Only `GET /health/live` stays unauthenticated (for Railway's healthcheck), and `POST /api/v1/events` continues authenticating devices via `X-Device-Key`.
+- Raw notifier `/admin/*` endpoints are bound to loopback only inside the container and are not directly reachable from the public internet.
+
+**Recommended low-credit Railway variables for the app service:**
+- `DATABASE_URL` = `${{MySQL.MYSQL_URL}}` (or leave unset and let `MYSQL_URL` auto-normalize to `mysql+pymysql://...?charset=utf8mb4`)
+- `BASIC_AUTH_USERNAME` = chosen username
+- `BASIC_AUTH_PASSWORD` = strong random password
+- `DEVICE_KEY_SEED` = strong random secret (set before first deploy so container restarts never break seeded device keys; never commit it)
+- `SIMULATOR_ENABLED` = `true` (set `false` to pause simulator traffic and save credit)
+- `SIMULATOR_INTERVAL_SECONDS` = `30`
+- `WORKER_POLL_INTERVAL_SECONDS` = `2`
+- `OFFLINE_CHECK_INTERVAL_SECONDS` = `15`
+- `HEARTBEAT_INTERVAL_SECONDS` = `15`
+- `HEARTBEAT_STALE_SECONDS` = `60`
+- `DEFAULT_OFFLINE_AFTER_SECONDS` = `180`
+- `SSE_POLL_INTERVAL_SECONDS` = `2`
+- `DB_POOL_SIZE` = `2`, `DB_MAX_OVERFLOW` = `2`, `DB_POOL_RECYCLE_SECONDS` = `300`

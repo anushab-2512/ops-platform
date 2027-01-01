@@ -21,6 +21,8 @@ if str(PROJECT_ROOT) not in sys.path:
 import httpx
 from dotenv import load_dotenv
 
+from backend.app.core.security import resolve_seed_device_keys
+from scripts.seed import DEVICES as SEED_DEVICES
 from simulator.buffer import ControlStore
 from simulator.client import (
     SimulatorClient,
@@ -72,7 +74,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the device fleet simulator.")
     parser.add_argument(
         "--api-url",
-        default=os.environ.get("FRONTEND_API_URL", "http://127.0.0.1:8000"),
+        default=os.environ.get("SIMULATOR_API_URL")
+        or os.environ.get("FRONTEND_API_URL", "http://127.0.0.1:8000"),
     )
     parser.add_argument(
         "--keys-file",
@@ -84,11 +87,20 @@ def main() -> None:
         type=Path,
         default=Path(os.environ.get("SIMULATOR_BUFFER_DIR", str(DEFAULT_BUFFER_DIR))),
     )
-    parser.add_argument("--interval", type=float, default=2.0, help="Seconds between ticks.")
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=float(os.environ.get("SIMULATOR_INTERVAL_SECONDS", "2.0")),
+        help="Seconds between ticks.",
+    )
     parser.add_argument("--batch-size", type=int, default=20)
     args = parser.parse_args()
 
-    keys = load_device_keys(args.keys_file)
+    keys = resolve_seed_device_keys([d["id"] for d in SEED_DEVICES])
+    if keys is None:
+        keys = load_device_keys(args.keys_file)
+    else:
+        logging.info("Loaded %d device key(s) from environment configuration", len(keys))
     sim = SimulatorClient(
         api_url=args.api_url,
         device_keys=keys,
@@ -140,9 +152,10 @@ def main() -> None:
                     break
 
             deadline = time.monotonic() + args.interval
+            poll_sleep = 0.2 if args.interval <= 5.0 else 1.0
             while not stopping["value"] and time.monotonic() < deadline:
                 _apply_commands(sim, control)
-                time.sleep(0.2)
+                time.sleep(poll_sleep)
 
     logging.info("Simulator stopped")
 

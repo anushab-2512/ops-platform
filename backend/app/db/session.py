@@ -37,6 +37,7 @@ def build_engine(database_url: str, settings: Settings | None = None) -> Engine:
         pool_pre_ping=True,
         pool_size=cfg.db_pool_size,
         max_overflow=cfg.db_max_overflow,
+        pool_recycle=cfg.db_pool_recycle_seconds,
         isolation_level="READ COMMITTED",
         future=True,
         connect_args=connect_args,

@@ -1,6 +1,9 @@
 // @ts-check
 
-const API_BASE = (import.meta.env?.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+// Access import.meta.env.VITE_API_URL directly (no optional chaining) so Vite
+// statically replaces it when building with VITE_API_URL="" for same-origin hosting.
+const rawApiUrl = import.meta.env.VITE_API_URL;
+const API_BASE = (rawApiUrl !== undefined ? rawApiUrl : 'http://127.0.0.1:8000').replace(/\/$/, '');
 
 /**
  * Error raised when an API request fails with a non-2xx status.
