@@ -10,7 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api.devices import router as devices_router
 from backend.app.api.health import router as health_router
+from backend.app.api.incidents import router as incidents_router
 from backend.app.api.ingest import router as ingest_router
+from backend.app.api.rules import router as rules_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging, device_id_var, event_id_var, request_id_var
 
@@ -52,6 +54,8 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(devices_router)
     app.include_router(ingest_router)
+    app.include_router(rules_router)
+    app.include_router(incidents_router)
     logger.info("Application initialized", extra={"app_env": settings.app_env})
     return app
 

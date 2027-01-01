@@ -5,9 +5,25 @@ from __future__ import annotations
 from collections.abc import Generator
 
 from sqlalchemy import Engine, create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings, get_settings
+
+_RETRYABLE_LOCK_ERRNOS = frozenset({1205, 1213})  # lock wait timeout, deadlock
+
+
+def get_mysql_errno(exc: BaseException) -> int | None:
+    orig = getattr(exc, "orig", None)
+    args = getattr(orig, "args", ())
+    if args and isinstance(args[0], int):
+        return args[0]
+    return None
+
+
+def is_retryable_db_lock_error(exc: BaseException) -> bool:
+    """Return True for MySQL deadlock (1213) or lock wait timeout (1205)."""
+    return isinstance(exc, OperationalError) and get_mysql_errno(exc) in _RETRYABLE_LOCK_ERRNOS
 
 
 def build_engine(database_url: str, settings: Settings | None = None) -> Engine:

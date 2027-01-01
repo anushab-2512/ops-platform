@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import json
 import logging
+import random
+import time
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
 from backend.app.core.logging import request_id_var
-from backend.app.db.session import get_db
+from backend.app.db.models import ActivityLog, ChangeFeed, utc_now
+from backend.app.db.repositories.events import EventRepository
+from backend.app.db.session import get_db, is_retryable_db_lock_error
+from backend.app.schemas.incidents import DeadEventResponse
 from backend.app.schemas.ingestion import EventBatchResponse
 from backend.app.services.ingestion import (
     AuthenticationError,
@@ -24,6 +29,7 @@ from backend.app.services.ingestion import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/events", tags=["ingestion"])
+_MAX_LOCK_RETRIES = 3
 
 
 async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
@@ -126,41 +132,114 @@ async def ingest_events(
         )
 
     # 4. Validate, deduplicate, persist, update device state, and commit before replying 202.
+    #    Retry MySQL deadlocks/lock waits transparently without failing the client.
+    for lock_attempt in range(_MAX_LOCK_RETRIES):
+        try:
+            response = service.ingest_batch(device, body["events"], request_id=req_id)
+            return JSONResponse(
+                status_code=status.HTTP_202_ACCEPTED,
+                content=response.model_dump(mode="json"),
+            )
+        except InvalidRequestError as exc:
+            db.rollback()
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"detail": str(exc)},
+            )
+        except PayloadTooLargeError as exc:
+            db.rollback()
+            return JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": str(exc)},
+            )
+        except BacklogLimitError as exc:
+            db.rollback()
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"detail": str(exc)},
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            )
+        except AuthenticationError as exc:
+            db.rollback()
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"detail": str(exc)},
+            )
+        except SQLAlchemyError as exc:
+            db.rollback()
+            if is_retryable_db_lock_error(exc) and lock_attempt < _MAX_LOCK_RETRIES - 1:
+                logger.warning(
+                    "Retryable DB lock error during ingestion; retrying batch",
+                    extra={"device_id": device.id, "lock_attempt": lock_attempt + 1},
+                )
+                time.sleep(0.05 * (lock_attempt + 1) + random.uniform(0, 0.05))
+                continue
+            logger.error("Database unavailable during batch ingestion", extra={"error": str(exc)})
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": "Database unavailable"},
+            )
+
+
+@router.get("/dead", response_model=list[DeadEventResponse])
+def list_dead_events(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> list[DeadEventResponse]:
+    repo = EventRepository(db)
     try:
-        response = service.ingest_batch(device, body["events"], request_id=req_id)
-        return JSONResponse(
-            status_code=status.HTTP_202_ACCEPTED,
-            content=response.model_dump(mode="json"),
+        rows = repo.list_dead_events(limit=limit)
+        return [DeadEventResponse.model_validate(r) for r in rows]
+    except SQLAlchemyError as exc:
+        logger.error("Database unavailable during list_dead_events", extra={"error": str(exc)})
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@router.post("/{event_pk}/retry", response_model=DeadEventResponse)
+def retry_dead_event(event_pk: int, db: Session = Depends(get_db)) -> DeadEventResponse:
+    repo = EventRepository(db)
+    try:
+        updated = repo.atomic_retry_dead_event(event_pk)
+        if updated == 0:
+            existing = repo.get_by_pk(event_pk)
+            if existing is None:
+                raise HTTPException(status_code=404, detail=f"Event {event_pk} not found")
+            raise HTTPException(
+                status_code=409,
+                detail=f"Event {event_pk} is in status '{existing.status}', not 'dead'",
+            )
+        event = repo.get_by_pk(event_pk)
+        assert event is not None
+        now = utc_now()
+        repo.add_activity(
+            ActivityLog(
+                category="device",
+                action="event.retried",
+                entity_type="event",
+                entity_id=event.event_id,
+                device_id=event.device_id,
+                actor_type="operator",
+                actor_id=None,
+                summary=f"Manually queued dead event '{event.event_id}' for retry.",
+                details={"event_pk": event.id},
+                created_at=now,
+            )
         )
-    except InvalidRequestError as exc:
+        repo.add_change(
+            ChangeFeed(
+                entity_type="event",
+                entity_id=event.event_id,
+                action="retried",
+                payload={"id": event.id, "event_id": event.event_id, "status": "pending"},
+                created_at=now,
+            )
+        )
+        db.commit()
+        return DeadEventResponse.model_validate(event)
+    except HTTPException:
         db.rollback()
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"detail": str(exc)},
-        )
-    except PayloadTooLargeError as exc:
-        db.rollback()
-        return JSONResponse(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            content={"detail": str(exc)},
-        )
-    except BacklogLimitError as exc:
-        db.rollback()
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            content={"detail": str(exc)},
-            headers={"Retry-After": str(exc.retry_after_seconds)},
-        )
-    except AuthenticationError as exc:
-        db.rollback()
-        return JSONResponse(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"detail": str(exc)},
-        )
+        raise
     except SQLAlchemyError as exc:
         db.rollback()
-        logger.error("Database unavailable during batch ingestion", extra={"error": str(exc)})
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={"detail": "Database unavailable"},
-        )
+        logger.error("Database unavailable during retry_dead_event", extra={"error": str(exc)})
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
