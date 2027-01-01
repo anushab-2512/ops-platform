@@ -131,7 +131,67 @@ class IncidentService:
                 )
                 return resolved_inc, "suppressed"
 
-            # Well before first_event_at: record as a separate already-resolved historical incident.
+            # Well before first_event_at: group all such old events into one shared
+            # already-resolved historical incident per (rule_id, device_id).
+            # Holding the FOR UPDATE lock on resolved_inc serializes concurrent workers here.
+            existing_hist = self.incident_repo.get_historical_incident_for_update(
+                rule_id=rule.id,
+                device_id=device.id,
+            )
+            if existing_hist is not None:
+                linked = self.incident_repo.link_event_if_absent(
+                    IncidentEvent(
+                        incident_id=existing_hist.id,
+                        event_id=event.id,
+                        link_reason="late_event",
+                        linked_at=now,
+                    )
+                )
+                if linked:
+                    existing_hist.occurrence_count += 1
+                if (
+                    existing_hist.first_event_at is None
+                    or event.occurred_at < existing_hist.first_event_at
+                ):
+                    existing_hist.first_event_at = event.occurred_at
+                if (
+                    existing_hist.last_event_at is None
+                    or event.occurred_at > existing_hist.last_event_at
+                ):
+                    existing_hist.last_event_at = event.occurred_at
+                if (
+                    existing_hist.resolved_at is None
+                    or event.occurred_at > existing_hist.resolved_at
+                ):
+                    existing_hist.resolved_at = event.occurred_at
+                existing_hist.updated_at = now
+
+                self.event_repo.add_change(
+                    ChangeFeed(
+                        entity_type="incident",
+                        entity_id=str(existing_hist.id),
+                        action="updated",
+                        payload=self._incident_change_payload(existing_hist),
+                        created_at=now,
+                    )
+                )
+                reason = (
+                    f"Historical late event attached to shared historical incident "
+                    f"#{existing_hist.id} ({match_reason})"
+                )
+                self.rule_repo.add_evaluation(
+                    RuleEvaluation(
+                        event_id=event.id,
+                        rule_id=rule.id,
+                        device_id=device.id,
+                        incident_id=existing_hist.id,
+                        outcome="suppressed",
+                        reason=reason[:500],
+                        evaluated_at=now,
+                    )
+                )
+                return existing_hist, "suppressed"
+
             hist_inc = Incident(
                 rule_id=rule.id,
                 device_id=device.id,

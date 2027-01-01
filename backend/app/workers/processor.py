@@ -152,7 +152,11 @@ def process_next_event(
             dev_tok = device_id_var.set(event.device_id)
             evt_tok = event_id_var.set(event.event_id)
 
-            # Plain snapshot read avoids locking devices and prevents deadlocks with ingestion.
+            # Snapshot read avoids an explicit FOR UPDATE on devices, though InnoDB
+            # still takes an implicit shared (S) lock on devices(id) for FK checks
+            # when inserting into incidents and rule_evaluations. That can briefly
+            # contend with ingestion's FOR UPDATE (X) lock on devices(id), so both
+            # sides retry MySQL deadlock/lock-wait errors (1213/1205).
             device = session.get(Device, event.device_id)
             if device is None:
                 raise ValueError(f"Referenced device '{event.device_id}' not found")

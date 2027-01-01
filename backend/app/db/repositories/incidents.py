@@ -30,7 +30,7 @@ class IncidentRepository:
     def get_earliest_resolved_covering(
         self, rule_id: int, device_id: str, occurred_at: datetime
     ) -> Incident | None:
-        """Return the earliest resolved incident whose resolved_at >= occurred_at."""
+        """Return the earliest non-historical resolved incident whose resolved_at >= occurred_at."""
         stmt = (
             select(Incident)
             .where(
@@ -39,8 +39,27 @@ class IncidentRepository:
                 Incident.status == "resolved",
                 Incident.resolved_at.is_not(None),
                 Incident.resolved_at >= occurred_at,
+                ~Incident.title.like("[Historical] %"),
             )
             .order_by(Incident.resolved_at.asc(), Incident.id.asc())
+            .limit(1)
+            .with_for_update()
+        )
+        return self.session.scalar(stmt)
+
+    def get_historical_incident_for_update(
+        self, rule_id: int, device_id: str
+    ) -> Incident | None:
+        """Return the shared historical resolved incident for (rule_id, device_id), if any."""
+        stmt = (
+            select(Incident)
+            .where(
+                Incident.rule_id == rule_id,
+                Incident.device_id == device_id,
+                Incident.status == "resolved",
+                Incident.title.like("[Historical] %"),
+            )
+            .order_by(Incident.id.asc())
             .limit(1)
             .with_for_update()
         )

@@ -687,3 +687,195 @@ def test_both_late_event_cases(db_session, migrated_test_engine) -> None:
             )
             is not None
         )
+
+
+def test_many_old_events_share_one_historical_incident_and_do_not_steal_real_late_events(
+    db_session, migrated_test_engine
+) -> None:
+    _, _, _, raw_key = _seed_env(db_session)
+    client, factory = _make_client(migrated_test_engine)
+    settings = Settings(late_event_window_seconds=3600)
+
+    rule = client.post(
+        "/api/v1/rules",
+        json={
+            "name": "Temp > 75",
+            "rule_type": "threshold",
+            "severity": "high",
+            "metric_key": "temperature",
+            "operator": "gt",
+            "threshold_value": 75.0,
+        },
+    ).json()
+
+    now = utc_now()
+    with factory() as s:
+        # Two real resolved incidents: one old real outage (T-5h..T-4h) and one recent (T-30m..T-20m).
+        real_old = Incident(
+            rule_id=rule["id"],
+            device_id="sensor-1",
+            status="resolved",
+            severity="high",
+            title="Real earlier outage",
+            summary="Earlier",
+            open_key=None,
+            occurrence_count=1,
+            first_event_at=now - timedelta(hours=5),
+            last_event_at=now - timedelta(hours=4, minutes=30),
+            opened_at=now - timedelta(hours=5),
+            resolved_at=now - timedelta(hours=4),
+            updated_at=now - timedelta(hours=4),
+        )
+        real_recent = Incident(
+            rule_id=rule["id"],
+            device_id="sensor-1",
+            status="resolved",
+            severity="high",
+            title="Real recent outage",
+            summary="Recent",
+            open_key=None,
+            occurrence_count=1,
+            first_event_at=now - timedelta(minutes=30),
+            last_event_at=now - timedelta(minutes=25),
+            opened_at=now - timedelta(minutes=30),
+            resolved_at=now - timedelta(minutes=20),
+            updated_at=now - timedelta(minutes=20),
+        )
+        s.add_all([real_old, real_recent])
+        s.commit()
+        real_old_id = real_old.id
+        real_recent_id = real_recent.id
+
+    # Send 5 very old events in ascending order between T-3h and T-2h20m (outside both real windows).
+    for i in range(5):
+        _ingest_event(
+            client,
+            raw_key,
+            "sensor-1",
+            "reading",
+            {"temperature": 90 + i},
+            occurred_at=now - timedelta(hours=3) + timedelta(minutes=i * 10),
+        )
+    for _ in range(5):
+        assert processor.process_next_event(factory, settings) == "processed"
+
+    with factory() as s:
+        hists = s.scalars(
+            select(Incident).where(Incident.title.like("[Historical] %"))
+        ).all()
+        assert len(hists) == 1
+        hist = hists[0]
+        assert hist.occurrence_count == 5
+        assert hist.open_key is None
+        assert hist.status == "resolved"
+        assert s.get(Incident, real_old_id).occurrence_count == 1
+        assert s.get(Incident, real_recent_id).occurrence_count == 1
+
+    # Later, a genuine late event belonging to real_old (T-4h40m) must NOT be stolen by the
+    # historical incident — it must attach to real_old because historical incidents are excluded.
+    _ingest_event(
+        client,
+        raw_key,
+        "sensor-1",
+        "reading",
+        {"temperature": 88},
+        occurred_at=now - timedelta(hours=4, minutes=40),
+    )
+    assert processor.process_next_event(factory, settings) == "processed"
+
+    with factory() as s:
+        assert s.get(Incident, real_old_id).occurrence_count == 2
+        assert s.get(Incident, real_recent_id).occurrence_count == 1
+        hists = s.scalars(
+            select(Incident).where(Incident.title.like("[Historical] %"))
+        ).all()
+        assert len(hists) == 1
+        assert hists[0].occurrence_count == 5
+
+
+def test_ingestion_and_workers_same_device_under_concurrent_load(
+    db_session, migrated_test_engine
+) -> None:
+    _, _, _, raw_key = _seed_env(db_session)
+    factory = create_session_factory(migrated_test_engine)
+    settings = Settings()
+
+    def _override_get_db():
+        db = factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override_get_db
+
+    with TestClient(app) as c:
+        c.post(
+            "/api/v1/rules",
+            json={
+                "name": "Temp > 75",
+                "rule_type": "threshold",
+                "severity": "high",
+                "metric_key": "temperature",
+                "operator": "gt",
+                "threshold_value": 75.0,
+            },
+        )
+
+    total_events = 30
+    done_ingesting = threading.Event()
+    base = utc_now() - timedelta(minutes=5)
+
+    def _ingest_load(sender_idx: int) -> int:
+        accepted = 0
+        with TestClient(app) as c:
+            for i in range(total_events // 2):
+                resp = c.post(
+                    "/api/v1/events",
+                    headers={"X-Device-Key": raw_key},
+                    json={
+                        "events": [
+                            {
+                                "event_id": str(uuid.uuid4()),
+                                "device_id": "sensor-1",
+                                "type": "reading",
+                                "occurred_at": (
+                                    base + timedelta(seconds=sender_idx * 100 + i)
+                                ).isoformat(),
+                                "payload": {"temperature": 80 + i},
+                            }
+                        ]
+                    },
+                )
+                assert resp.status_code == 202, resp.text
+                accepted += resp.json()["accepted"]
+        return accepted
+
+    def _worker_load() -> int:
+        processed = 0
+        while True:
+            outcome = processor.process_next_event(factory, settings)
+            if outcome == "processed":
+                processed += 1
+            elif done_ingesting.is_set() and outcome == "idle":
+                break
+        return processed
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        ingest_futs = [pool.submit(_ingest_load, idx) for idx in range(2)]
+        worker_futs = [pool.submit(_worker_load) for _ in range(2)]
+
+        ingested = sum(f.result(timeout=30) for f in ingest_futs)
+        done_ingesting.set()
+        processed = sum(f.result(timeout=30) for f in worker_futs)
+
+    assert ingested == total_events
+    assert processed == total_events
+
+    with factory() as s:
+        events = s.scalars(select(Event)).all()
+        assert len(events) == total_events
+        assert all(e.status == "done" for e in events)
+        incs = s.scalars(select(Incident)).all()
+        assert len(incs) == 1
+        assert incs[0].occurrence_count == total_events
