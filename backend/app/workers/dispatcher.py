@@ -28,7 +28,7 @@ from backend.app.db.models import ActivityLog, ChangeFeed, utc_now
 from backend.app.db.repositories.events import EventRepository
 from backend.app.db.repositories.notifications import NotificationRepository
 from backend.app.db.session import get_session_factory
-from backend.app.services.heartbeats import record_heartbeat
+from backend.app.services.heartbeats import mark_heartbeat_down, record_heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -281,42 +281,50 @@ def run_dispatcher_loop(
     db_backoff = cfg.worker_poll_interval_seconds
     logger.info("Notification dispatcher worker started", extra={"instance_id": instance_id})
 
-    while True:
-        if stop_check is not None and stop_check():
-            break
+    try:
+        while True:
+            if stop_check is not None and stop_check():
+                break
 
-        mono = time.monotonic()
-        if mono - last_hb >= cfg.heartbeat_interval_seconds:
-            try:
-                with factory() as hb_session:
-                    record_heartbeat(
-                        hb_session,
-                        component="worker-dispatcher",
-                        instance_id=instance_id,
-                        stale_seconds=cfg.heartbeat_stale_seconds,
-                    )
-                    hb_session.commit()
-                last_hb = mono
-            except SQLAlchemyError as exc:
-                logger.error("Failed to record dispatcher heartbeat", extra={"error": str(exc)})
+            mono = time.monotonic()
+            if mono - last_hb >= cfg.heartbeat_interval_seconds:
+                try:
+                    with factory() as hb_session:
+                        record_heartbeat(
+                            hb_session,
+                            component="worker-dispatcher",
+                            instance_id=instance_id,
+                            stale_seconds=cfg.heartbeat_stale_seconds,
+                        )
+                        hb_session.commit()
+                    last_hb = mono
+                except SQLAlchemyError as exc:
+                    logger.error("Failed to record dispatcher heartbeat", extra={"error": str(exc)})
 
-        if mono - last_reclaim >= cfg.offline_check_interval_seconds:
-            try:
-                reclaim_stuck_notifications(factory, cfg)
-                last_reclaim = mono
-            except SQLAlchemyError as exc:
-                logger.error("Failed to reclaim stuck notifications", extra={"error": str(exc)})
+            if mono - last_reclaim >= cfg.offline_check_interval_seconds:
+                try:
+                    reclaim_stuck_notifications(factory, cfg)
+                    last_reclaim = mono
+                except SQLAlchemyError as exc:
+                    logger.error("Failed to reclaim stuck notifications", extra={"error": str(exc)})
 
-        outcome = dispatch_next_notification(factory, cfg, instance_id=instance_id)
-        if outcome in ("sent", "failed", "dead"):
+            outcome = dispatch_next_notification(factory, cfg, instance_id=instance_id)
+            if outcome in ("sent", "failed", "dead"):
+                db_backoff = cfg.worker_poll_interval_seconds
+                continue
+            if outcome == "db_unavailable":
+                time.sleep(db_backoff)
+                db_backoff = min(db_backoff * 2, 10.0)
+                continue
             db_backoff = cfg.worker_poll_interval_seconds
-            continue
-        if outcome == "db_unavailable":
-            time.sleep(db_backoff)
-            db_backoff = min(db_backoff * 2, 10.0)
-            continue
-        db_backoff = cfg.worker_poll_interval_seconds
-        time.sleep(cfg.worker_poll_interval_seconds)
+            time.sleep(cfg.worker_poll_interval_seconds)
+    finally:
+        try:
+            with factory() as hb_session:
+                mark_heartbeat_down(hb_session, component="worker-dispatcher", instance_id=instance_id)
+                hb_session.commit()
+        except SQLAlchemyError:
+            pass
 
     logger.info("Notification dispatcher worker stopped")
 

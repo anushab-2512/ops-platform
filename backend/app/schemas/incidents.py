@@ -62,9 +62,21 @@ class RuleEvaluationItem(BaseModel):
     evaluated_at: datetime
 
 
+class IncidentNotificationItem(BaseModel):
+    id: int
+    operator_id: int
+    operator_name: str
+    destination: str
+    status: str
+    attempt_count: int
+    sent_at: datetime | None
+    last_error: str | None
+
+
 class IncidentDetailResponse(IncidentResponse):
     events: list[LinkedEventItem]
     evaluations: list[RuleEvaluationItem]
+    notifications: list[IncidentNotificationItem]
 
 
 class DeadEventResponse(BaseModel):

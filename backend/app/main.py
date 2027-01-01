@@ -19,11 +19,11 @@ from backend.app.api.incidents import router as incidents_router
 from backend.app.api.ingest import router as ingest_router
 from backend.app.api.notifications import router as notifications_router
 from backend.app.api.rules import router as rules_router
-from backend.app.api.stream import router as stream_router
+from backend.app.api.stream import metrics_router, router as stream_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging, device_id_var, event_id_var, request_id_var
 from backend.app.db.session import get_session_factory
-from backend.app.services.heartbeats import record_heartbeat
+from backend.app.services.heartbeats import mark_heartbeat_down, record_heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -32,19 +32,27 @@ def _start_api_heartbeat_thread(stop_event: threading.Event, interval_s: int, st
     instance_id = f"{socket.gethostname()}:{os.getpid()}"
 
     def _beat() -> None:
-        while not stop_event.is_set():
+        try:
+            while not stop_event.is_set():
+                try:
+                    with get_session_factory()() as session:
+                        record_heartbeat(
+                            session,
+                            component="api",
+                            instance_id=instance_id,
+                            stale_seconds=stale_s,
+                        )
+                        session.commit()
+                except SQLAlchemyError as exc:
+                    logger.warning("Failed to record API heartbeat", extra={"error": str(exc)})
+                stop_event.wait(timeout=interval_s)
+        finally:
             try:
                 with get_session_factory()() as session:
-                    record_heartbeat(
-                        session,
-                        component="api",
-                        instance_id=instance_id,
-                        stale_seconds=stale_s,
-                    )
+                    mark_heartbeat_down(session, component="api", instance_id=instance_id)
                     session.commit()
-            except SQLAlchemyError as exc:
-                logger.warning("Failed to record API heartbeat", extra={"error": str(exc)})
-            stop_event.wait(timeout=interval_s)
+            except SQLAlchemyError:
+                pass
 
     thread = threading.Thread(target=_beat, name="api-heartbeat", daemon=True)
     thread.start()
@@ -105,6 +113,7 @@ def create_app() -> FastAPI:
     app.include_router(incidents_router)
     app.include_router(notifications_router)
     app.include_router(stream_router)
+    app.include_router(metrics_router)
     logger.info("Application initialized", extra={"app_env": settings.app_env})
     return app
 

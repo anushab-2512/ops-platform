@@ -32,7 +32,7 @@ from backend.app.db.models import (
 from backend.app.db.repositories.events import EventRepository
 from backend.app.db.repositories.rules import RuleRepository
 from backend.app.db.session import get_session_factory, is_retryable_db_lock_error
-from backend.app.services.heartbeats import record_heartbeat
+from backend.app.services.heartbeats import mark_heartbeat_down, record_heartbeat
 from backend.app.services.incidents import IncidentService
 from backend.app.services.rules import evaluate_event_against_rule, rule_matches_device
 
@@ -268,35 +268,43 @@ def run_processor_loop(
     db_backoff = cfg.worker_poll_interval_seconds
     logger.info("Event processor worker started", extra={"instance_id": instance_id})
 
-    while True:
-        if stop_check is not None and stop_check():
-            break
+    try:
+        while True:
+            if stop_check is not None and stop_check():
+                break
 
-        mono = time.monotonic()
-        if mono - last_hb >= cfg.heartbeat_interval_seconds:
-            try:
-                with factory() as hb_session:
-                    record_heartbeat(
-                        hb_session,
-                        component="worker-processor",
-                        instance_id=instance_id,
-                        stale_seconds=cfg.heartbeat_stale_seconds,
-                    )
-                    hb_session.commit()
-                last_hb = mono
-            except SQLAlchemyError as exc:
-                logger.error("Failed to record processor heartbeat", extra={"error": str(exc)})
+            mono = time.monotonic()
+            if mono - last_hb >= cfg.heartbeat_interval_seconds:
+                try:
+                    with factory() as hb_session:
+                        record_heartbeat(
+                            hb_session,
+                            component="worker-processor",
+                            instance_id=instance_id,
+                            stale_seconds=cfg.heartbeat_stale_seconds,
+                        )
+                        hb_session.commit()
+                    last_hb = mono
+                except SQLAlchemyError as exc:
+                    logger.error("Failed to record processor heartbeat", extra={"error": str(exc)})
 
-        outcome = process_next_event(factory, cfg)
-        if outcome == "processed":
+            outcome = process_next_event(factory, cfg)
+            if outcome == "processed":
+                db_backoff = cfg.worker_poll_interval_seconds
+                continue
+            if outcome == "db_unavailable":
+                time.sleep(db_backoff)
+                db_backoff = min(db_backoff * 2, 10.0)
+                continue
             db_backoff = cfg.worker_poll_interval_seconds
-            continue
-        if outcome == "db_unavailable":
-            time.sleep(db_backoff)
-            db_backoff = min(db_backoff * 2, 10.0)
-            continue
-        db_backoff = cfg.worker_poll_interval_seconds
-        time.sleep(cfg.worker_poll_interval_seconds)
+            time.sleep(cfg.worker_poll_interval_seconds)
+    finally:
+        try:
+            with factory() as hb_session:
+                mark_heartbeat_down(hb_session, component="worker-processor", instance_id=instance_id)
+                hb_session.commit()
+        except SQLAlchemyError:
+            pass
 
     logger.info("Event processor worker stopped")
 

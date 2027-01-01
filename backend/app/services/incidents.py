@@ -25,6 +25,7 @@ from backend.app.db.repositories.rules import RuleRepository
 from backend.app.services.notifications import enqueue_incident_notifications
 from backend.app.schemas.incidents import (
     IncidentDetailResponse,
+    IncidentNotificationItem,
     IncidentResponse,
     LinkedEventItem,
     RuleEvaluationItem,
@@ -420,6 +421,7 @@ class IncidentService:
 
         linked_rows = self.incident_repo.get_linked_events(incident_id)
         eval_rows = self.incident_repo.get_evaluations_for_incident(incident_id)
+        notif_rows = self.incident_repo.get_notifications_for_incident(incident_id)
         base = IncidentResponse.model_validate(incident)
         return IncidentDetailResponse(
             **base.model_dump(),
@@ -438,6 +440,19 @@ class IncidentService:
                 for evt, link in linked_rows
             ],
             evaluations=[RuleEvaluationItem.model_validate(ev) for ev in eval_rows],
+            notifications=[
+                IncidentNotificationItem(
+                    id=n.id,
+                    operator_id=n.operator_id,
+                    operator_name=op.name,
+                    destination=n.destination,
+                    status=n.status,
+                    attempt_count=n.attempt_count,
+                    sent_at=n.sent_at,
+                    last_error=n.last_error,
+                )
+                for n, op in notif_rows
+            ],
         )
 
     def acknowledge_incident(

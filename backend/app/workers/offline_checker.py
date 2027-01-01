@@ -34,7 +34,12 @@ from backend.app.db.repositories.events import EventRepository
 from backend.app.db.repositories.incidents import IncidentRepository
 from backend.app.db.repositories.rules import RuleRepository
 from backend.app.db.session import get_session_factory
-from backend.app.services.heartbeats import get_active_api_uptime_since, record_heartbeat
+from backend.app.services.heartbeats import (
+    cleanup_old_heartbeats,
+    get_active_api_uptime_since,
+    mark_heartbeat_down,
+    record_heartbeat,
+)
 from backend.app.services.incidents import make_open_key
 from backend.app.services.notifications import enqueue_incident_notifications
 from backend.app.services.rules import rule_matches_device
@@ -104,10 +109,14 @@ def run_offline_check_once(
     session_factory: sessionmaker,
     settings: Settings,
     now: datetime | None = None,
+    checker_uptime_since: datetime | None = None,
 ) -> dict[str, Any]:
     """Run one offline detection sweep across all devices.
 
     Skips evaluation completely when the latest API heartbeat is missing or stale.
+    When checker_uptime_since is provided, silence is counted only after BOTH the
+    API and the offline checker have been continuously up (prevents false alarms
+    right after a combined restart, even after a hard kill).
     """
     ts = now or utc_now()
     summary: dict[str, Any] = {
@@ -127,6 +136,12 @@ def run_offline_check_once(
         if api_uptime_since is None:
             logger.warning("Skipping offline check: latest API heartbeat is missing or stale")
             return {"status": "skipped_stale_heartbeat"}
+
+        effective_uptime_since = (
+            max(api_uptime_since, checker_uptime_since)
+            if checker_uptime_since is not None
+            else api_uptime_since
+        )
 
         event_repo = EventRepository(session)
         rule_repo = RuleRepository(session)
@@ -150,8 +165,8 @@ def run_offline_check_once(
 
             # Raw marker tracks the actual silence period (unchanged across API restarts).
             raw_silence_marker = device.last_seen_at or device.created_at
-            # Effective silence only counts continuous API uptime (no false alarms after outages).
-            silence_ref = max(raw_silence_marker, api_uptime_since)
+            # Effective silence only counts continuous API + checker uptime.
+            silence_ref = max(raw_silence_marker, effective_uptime_since)
             silence_seconds = max(0.0, (ts - silence_ref).total_seconds())
 
             # Mark device offline using DEFAULT_OFFLINE_AFTER_SECONDS even if no offline rule exists.
@@ -365,37 +380,55 @@ def run_offline_checker_loop(
     cfg = settings or get_settings()
     factory = session_factory or get_session_factory()
     instance_id = f"{socket.gethostname()}:{os.getpid()}"
+    started_at = utc_now()
     db_backoff = float(cfg.offline_check_interval_seconds)
     logger.info("Offline checker worker started", extra={"instance_id": instance_id})
 
-    while True:
-        if stop_check is not None and stop_check():
-            break
+    try:
+        while True:
+            if stop_check is not None and stop_check():
+                break
+            try:
+                with factory() as hb_session:
+                    hb = record_heartbeat(
+                        hb_session,
+                        component="worker-offline",
+                        instance_id=instance_id,
+                        stale_seconds=cfg.heartbeat_stale_seconds,
+                    )
+                    cleanup_old_heartbeats(
+                        hb_session,
+                        max_age_seconds=max(300, cfg.heartbeat_stale_seconds * 15),
+                    )
+                    checker_uptime_since = hb.uptime_since
+                    hb_session.commit()
+                result = run_offline_check_once(
+                    factory,
+                    cfg,
+                    checker_uptime_since=max(started_at, checker_uptime_since),
+                )
+                if (
+                    result.get("devices_marked_offline", 0)
+                    or result.get("incidents_opened", 0)
+                    or result.get("status") == "skipped_stale_heartbeat"
+                ):
+                    logger.info("Offline check sweep", extra=result)
+                db_backoff = float(cfg.offline_check_interval_seconds)
+                time.sleep(cfg.offline_check_interval_seconds)
+            except SQLAlchemyError as exc:
+                logger.error(
+                    "Database unavailable during offline check; backing off",
+                    extra={"error": str(exc)},
+                )
+                time.sleep(db_backoff)
+                db_backoff = min(db_backoff * 2, 10.0)
+    finally:
         try:
             with factory() as hb_session:
-                record_heartbeat(
-                    hb_session,
-                    component="worker-offline",
-                    instance_id=instance_id,
-                    stale_seconds=cfg.heartbeat_stale_seconds,
-                )
+                mark_heartbeat_down(hb_session, component="worker-offline", instance_id=instance_id)
                 hb_session.commit()
-            result = run_offline_check_once(factory, cfg)
-            if (
-                result.get("devices_marked_offline", 0)
-                or result.get("incidents_opened", 0)
-                or result.get("status") == "skipped_stale_heartbeat"
-            ):
-                logger.info("Offline check sweep", extra=result)
-            db_backoff = float(cfg.offline_check_interval_seconds)
-            time.sleep(cfg.offline_check_interval_seconds)
-        except SQLAlchemyError as exc:
-            logger.error(
-                "Database unavailable during offline check; backing off",
-                extra={"error": str(exc)},
-            )
-            time.sleep(db_backoff)
-            db_backoff = min(db_backoff * 2, 10.0)
+        except SQLAlchemyError:
+            pass
 
     logger.info("Offline checker worker stopped")
 

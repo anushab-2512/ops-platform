@@ -248,6 +248,45 @@ export function IncidentsPage({ incidents, selectedOperatorId, loading, error, o
                     </table>
                   </div>
                 )}
+
+                <h3 className="section-title">
+                  Notifications ({(detail.notifications || []).length})
+                </h3>
+                {(detail.notifications || []).length === 0 ? (
+                  <div className="muted">
+                    No notifications queued (location may have no assigned operator or incident is historical).
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Operator</th>
+                          <th>Status</th>
+                          <th>Attempts</th>
+                          <th>Sent / Error</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail.notifications.map((n) => (
+                          <tr key={n.id}>
+                            <td>
+                              <div><strong>{n.operator_name}</strong></div>
+                              <div className="muted">{n.destination}</div>
+                            </td>
+                            <td><StatusBadge value={n.status} /></td>
+                            <td>{n.attempt_count}</td>
+                            <td>
+                              {n.sent_at
+                                ? formatTime(n.sent_at)
+                                : n.last_error || '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             ) : null}
           </div>

@@ -20,7 +20,6 @@ from backend.app.db.models import (
     ChangeFeed,
     Device,
     Event,
-    Heartbeat,
     Incident,
     Location,
     Notification,
@@ -29,9 +28,11 @@ from backend.app.db.models import (
     utc_now,
 )
 from backend.app.db.session import get_db, get_session_factory
+from backend.app.services.heartbeats import serialize_heartbeats
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["stream"])
+metrics_router = APIRouter(tags=["observability"])
 
 
 def read_change_feed_batch(
@@ -111,18 +112,8 @@ def get_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
         latest_change_id = int(
             db.scalar(select(func.coalesce(func.max(ChangeFeed.id), 0))) or 0
         )
-        heartbeats = [
-            {
-                "component": hb.component,
-                "instance_id": hb.instance_id,
-                "status": hb.status,
-                "last_heartbeat_at": hb.last_heartbeat_at.isoformat(),
-                "uptime_since": hb.uptime_since.isoformat(),
-            }
-            for hb in db.scalars(
-                select(Heartbeat).order_by(Heartbeat.component.asc(), Heartbeat.instance_id.asc())
-            ).all()
-        ]
+        settings = get_settings()
+        heartbeats = serialize_heartbeats(db, stale_seconds=settings.heartbeat_stale_seconds, now=now)
         return {
             "generated_at": now.isoformat(),
             "devices": {
@@ -159,6 +150,60 @@ def get_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
         }
     except SQLAlchemyError as exc:
         logger.error("Database unavailable during get_overview", extra={"error": str(exc)})
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@metrics_router.get("/metrics")
+def get_metrics(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Operational metrics: backlog, oldest pending age, failures, notifications, heartbeats."""
+    settings = get_settings()
+    now = utc_now()
+    try:
+        pending_count = int(
+            db.scalar(select(func.count()).select_from(Event).where(Event.status == "pending")) or 0
+        )
+        dead_events = int(
+            db.scalar(select(func.count()).select_from(Event).where(Event.status == "dead")) or 0
+        )
+        rejected_events = int(
+            db.scalar(select(func.count()).select_from(RejectedEvent)) or 0
+        )
+        oldest_pending = db.scalar(
+            select(func.min(Event.received_at)).where(Event.status == "pending")
+        )
+        oldest_pending_age_s = (
+            round(max(0.0, (now - oldest_pending).total_seconds()), 2)
+            if oldest_pending is not None
+            else None
+        )
+        notif_rows = dict(
+            db.execute(
+                select(Notification.status, func.count()).group_by(Notification.status)
+            ).all()
+        )
+        heartbeats = serialize_heartbeats(db, stale_seconds=settings.heartbeat_stale_seconds, now=now)
+        return {
+            "timestamp": now.isoformat(),
+            "backlog": {
+                "pending_events": pending_count,
+                "max_pending_backlog": settings.max_pending_backlog,
+                "oldest_pending_age_seconds": oldest_pending_age_s,
+            },
+            "failures": {
+                "dead_events": dead_events,
+                "rejected_events": rejected_events,
+            },
+            "notifications": {
+                "pending": int(notif_rows.get("pending", 0)),
+                "sending": int(notif_rows.get("sending", 0)),
+                "sent": int(notif_rows.get("sent", 0)),
+                "failed": int(notif_rows.get("failed", 0)),
+                "dead": int(notif_rows.get("dead", 0)),
+            },
+            "heartbeats": heartbeats,
+        }
+    except SQLAlchemyError as exc:
+        logger.error("Database unavailable during get_metrics", extra={"error": str(exc)})
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 

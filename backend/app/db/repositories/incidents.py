@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import Event, Incident, IncidentEvent, Operator, RuleEvaluation
+from backend.app.db.models import Event, Incident, IncidentEvent, Notification, Operator, RuleEvaluation
 
 _MYSQL_DUPLICATE_KEY_ERRNO = 1062
 
@@ -133,6 +133,17 @@ class IncidentRepository:
             .order_by(RuleEvaluation.evaluated_at.desc(), RuleEvaluation.id.desc())
         )
         return list(self.session.scalars(stmt).all())
+
+    def get_notifications_for_incident(
+        self, incident_id: int
+    ) -> list[tuple[Notification, Operator]]:
+        stmt = (
+            select(Notification, Operator)
+            .join(Operator, Operator.id == Notification.operator_id)
+            .where(Notification.incident_id == incident_id)
+            .order_by(Notification.id.asc())
+        )
+        return list(self.session.execute(stmt).all())
 
     def atomic_acknowledge(
         self, incident_id: int, operator_id: int | None, now: datetime

@@ -79,6 +79,7 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
                     <th>Component</th>
                     <th>Instance</th>
                     <th>Status</th>
+                    <th>Age</th>
                     <th>Last Heartbeat</th>
                     <th>Continuous Uptime Since</th>
                   </tr>
@@ -89,6 +90,7 @@ export function OverviewPage({ overview, activity, loading, error, onRefresh }) 
                       <td><span className="code-inline">{hb.component}</span></td>
                       <td>{hb.instance_id}</td>
                       <td><StatusBadge value={hb.status} /></td>
+                      <td>{typeof hb.age_seconds === 'number' ? `${hb.age_seconds}s` : '—'}</td>
                       <td>{formatTime(hb.last_heartbeat_at)}</td>
                       <td>{formatTime(hb.uptime_since)}</td>
                     </tr>
