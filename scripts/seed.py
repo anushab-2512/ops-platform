@@ -30,7 +30,6 @@ from backend.app.db.session import get_session_factory
 LOCATIONS = [
     {"code": "warehouse-north", "name": "Warehouse North", "timezone": "UTC"},
     {"code": "factory-west", "name": "Factory West", "timezone": "UTC"},
-    # Intentionally has no assigned operator to demonstrate missing-operator logging.
     {"code": "cold-storage-east", "name": "Cold Storage East", "timezone": "UTC"},
 ]
 
@@ -45,7 +44,7 @@ OPERATORS = [
         "name": "Bob Chen",
         "email": "bob@example.local",
         "webhook_target": "operator:bob",
-        "locations": ["warehouse-north"],
+        "locations": ["warehouse-north", "cold-storage-east"],
     },
 ]
 

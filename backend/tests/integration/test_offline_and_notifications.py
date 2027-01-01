@@ -501,3 +501,30 @@ def test_dispatcher_notifier_down_to_dead_retry_recovery_idempotency_and_stuck_r
             assert n.status == "failed" and n.locked_at is None
         assert dispatcher.dispatch_next_notification(factory, settings, http_client=http_client) == "sent"
         assert http_client.get("/admin/deliveries").json()["count"] == 1
+
+
+def test_seed_assigns_operator_to_every_location_idempotently(
+    db_session, migrated_test_engine, monkeypatch
+) -> None:
+    from scripts import seed as seed_module
+
+    factory = create_session_factory(migrated_test_engine)
+    monkeypatch.setattr(seed_module, "get_session_factory", lambda: factory)
+
+    first_keys = seed_module.seed()
+    assert "freezer-east-01" in first_keys
+
+    # Second run is idempotent and generates no new keys.
+    second_keys = seed_module.seed()
+    assert second_keys == {}
+
+    with factory() as s:
+        locations = s.scalars(select(Location)).all()
+        assert len(locations) == len(seed_module.LOCATIONS)
+        for loc in locations:
+            assigned = s.scalars(
+                select(Operator)
+                .join(OperatorLocation, OperatorLocation.operator_id == Operator.id)
+                .where(OperatorLocation.location_id == loc.id, Operator.is_active.is_(True))
+            ).all()
+            assert len(assigned) >= 1, f"Location {loc.code} has no active operator assigned"
