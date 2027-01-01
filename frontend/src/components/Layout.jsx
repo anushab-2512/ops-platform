@@ -1,8 +1,55 @@
 // @ts-check
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { OperatorSwitcher } from './OperatorSwitcher.jsx';
 import { StatusBadge } from './StatusBadge.jsx';
 import { formatTime } from '../utils/format.js';
+
+const THEME_STORAGE_KEY = 'ops-platform-theme';
+
+/**
+ * Read the saved UI theme from localStorage, defaulting to light.
+ * @returns {'light' | 'dark'}
+ */
+function getInitialTheme() {
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+/**
+ * Sun or moon inline SVG icon for the theme toggle button.
+ * @param {{ theme: 'light' | 'dark' }} props
+ */
+function ThemeIcon({ theme }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: /** @type {'round'} */ ('round'),
+    strokeLinejoin: /** @type {'round'} */ ('round'),
+    'aria-hidden': true,
+  };
+
+  if (theme === 'dark') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg {...common}>
+      <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+    </svg>
+  );
+}
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview' },
@@ -134,6 +181,20 @@ export function Layout({
   children,
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [theme, setTheme] = useState(/** @type {'light' | 'dark'} */ (getInitialTheme));
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
 
   /** @param {string} pageId */
   const handleSelect = (pageId) => {
@@ -219,6 +280,15 @@ export function Layout({
                 {lastUpdateAt ? `Updated ${formatTime(lastUpdateAt)}` : 'Waiting for stream'}
               </span>
             </div>
+            <button
+              type="button"
+              className="btn btn-icon theme-toggle"
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={toggleTheme}
+            >
+              <ThemeIcon theme={theme} />
+            </button>
           </div>
         </header>
 
