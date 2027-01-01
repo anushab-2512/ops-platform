@@ -18,7 +18,7 @@ from backend.app.db.models import ActivityLog, ChangeFeed, utc_now
 from backend.app.db.repositories.events import EventRepository
 from backend.app.db.session import get_db, is_retryable_db_lock_error
 from backend.app.schemas.incidents import DeadEventResponse
-from backend.app.schemas.ingestion import EventBatchResponse
+from backend.app.schemas.ingestion import EventBatchResponse, RecentEventItem, RejectedEventItem
 from backend.app.services.ingestion import (
     AuthenticationError,
     BacklogLimitError,
@@ -179,6 +179,37 @@ async def ingest_events(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": "Database unavailable"},
             )
+
+
+@router.get("/recent", response_model=list[RecentEventItem])
+def list_recent_events(
+    limit: int = Query(default=100, ge=1, le=500),
+    device_id: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+) -> list[RecentEventItem]:
+    repo = EventRepository(db)
+    try:
+        rows = repo.list_recent_events(limit=limit, device_id=device_id, status=status_filter)
+        return [RecentEventItem.model_validate(r) for r in rows]
+    except SQLAlchemyError as exc:
+        logger.error("Database unavailable during list_recent_events", extra={"error": str(exc)})
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@router.get("/rejected", response_model=list[RejectedEventItem])
+def list_rejected_events(
+    limit: int = Query(default=100, ge=1, le=500),
+    device_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[RejectedEventItem]:
+    repo = EventRepository(db)
+    try:
+        rows = repo.list_rejected_events(limit=limit, device_id=device_id)
+        return [RejectedEventItem.model_validate(r) for r in rows]
+    except SQLAlchemyError as exc:
+        logger.error("Database unavailable during list_rejected_events", extra={"error": str(exc)})
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
 @router.get("/dead", response_model=list[DeadEventResponse])

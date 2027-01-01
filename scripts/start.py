@@ -29,17 +29,25 @@ def _python_exe() -> str:
     return str(candidate) if candidate.exists() else sys.executable
 
 
-def _build_services() -> dict[str, list[str]]:
+def _npm_exe() -> str:
+    return "npm.cmd" if os.name == "nt" else "npm"
+
+
+def _build_services() -> dict[str, tuple[list[str], Path]]:
     py = _python_exe()
     api_host = os.environ.get("API_HOST", "127.0.0.1")
     api_port = os.environ.get("API_PORT", "8000")
     return {
-        "api": [py, "-m", "uvicorn", "backend.app.main:app", "--host", api_host, "--port", api_port],
-        "notifier": [py, "-m", "notifier.app"],
-        "processor": [py, "-m", "backend.app.workers.processor"],
-        "offline_checker": [py, "-m", "backend.app.workers.offline_checker"],
-        "dispatcher": [py, "-m", "backend.app.workers.dispatcher"],
-        "simulator": [py, "-m", "simulator.run"],
+        "api": (
+            [py, "-m", "uvicorn", "backend.app.main:app", "--host", api_host, "--port", api_port],
+            PROJECT_ROOT,
+        ),
+        "notifier": ([py, "-m", "notifier.app"], PROJECT_ROOT),
+        "processor": ([py, "-m", "backend.app.workers.processor"], PROJECT_ROOT),
+        "offline_checker": ([py, "-m", "backend.app.workers.offline_checker"], PROJECT_ROOT),
+        "dispatcher": ([py, "-m", "backend.app.workers.dispatcher"], PROJECT_ROOT),
+        "simulator": ([py, "-m", "simulator.run"], PROJECT_ROOT),
+        "frontend": ([_npm_exe(), "run", "dev"], PROJECT_ROOT / "frontend"),
     }
 
 
@@ -83,6 +91,11 @@ def main() -> None:
         help="Do not start the device simulator.",
     )
     parser.add_argument(
+        "--no-frontend",
+        action="store_true",
+        help="Do not start the Vite React dashboard dev server.",
+    )
+    parser.add_argument(
         "--duration",
         type=float,
         default=0.0,
@@ -99,6 +112,8 @@ def main() -> None:
         selected = list(all_services.keys())
         if args.no_simulator and "simulator" in selected:
             selected.remove("simulator")
+        if args.no_frontend and "frontend" in selected:
+            selected.remove("frontend")
 
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
@@ -116,11 +131,12 @@ def main() -> None:
     procs: list[tuple[str, subprocess.Popen, object, object]] = []
     try:
         for name in selected:
+            cmd, cwd = all_services[name]
             out_f = (LOG_DIR / f"{name}.log").open("a", encoding="utf-8")
             err_f = (LOG_DIR / f"{name}.err.log").open("a", encoding="utf-8")
             proc = subprocess.Popen(
-                all_services[name],
-                cwd=PROJECT_ROOT,
+                cmd,
+                cwd=cwd,
                 env=env,
                 stdout=out_f,
                 stderr=err_f,

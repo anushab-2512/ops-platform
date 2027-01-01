@@ -29,3 +29,11 @@ class DeviceRepository:
         self.session.add(device)
         self.session.flush()
         return device
+
+    def list_devices_with_locations(self) -> list[tuple[Device, Location]]:
+        stmt = (
+            select(Device, Location)
+            .join(Location, Location.id == Device.location_id)
+            .order_by(Device.id.asc())
+        )
+        return list(self.session.execute(stmt).all())

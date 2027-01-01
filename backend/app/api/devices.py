@@ -15,7 +15,12 @@ from sqlalchemy.orm import Session
 from backend.app.core.config import get_settings
 from backend.app.core.logging import request_id_var
 from backend.app.db.session import get_db
-from backend.app.schemas.ingestion import DeviceCreateRequest, DeviceCreateResponse
+from backend.app.db.repositories.devices import DeviceRepository
+from backend.app.schemas.ingestion import (
+    DeviceCreateRequest,
+    DeviceCreateResponse,
+    DeviceListItem,
+)
 from backend.app.services.ingestion import (
     DeviceAlreadyExistsError,
     IngestionService,
@@ -24,6 +29,36 @@ from backend.app.services.ingestion import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/devices", tags=["devices"])
+
+
+@router.get("", response_model=list[DeviceListItem], summary="List all registered devices")
+def list_devices(db: Session = Depends(get_db)) -> list[DeviceListItem]:
+    repo = DeviceRepository(db)
+    try:
+        rows = repo.list_devices_with_locations()
+        return [
+            DeviceListItem(
+                id=dev.id,
+                name=dev.name,
+                location_id=dev.location_id,
+                location_code=loc.code,
+                location_name=loc.name,
+                device_type=dev.device_type,
+                status=dev.status,
+                last_seen_at=dev.last_seen_at,
+                last_event_at=dev.last_event_at,
+                last_payload=dev.last_payload,
+                created_at=dev.created_at,
+                updated_at=dev.updated_at,
+            )
+            for dev, loc in rows
+        ]
+    except SQLAlchemyError as exc:
+        logger.error("Database unavailable during list_devices", extra={"error": str(exc)})
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable",
+        ) from exc
 
 
 @router.post(

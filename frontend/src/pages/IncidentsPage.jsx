@@ -1,0 +1,257 @@
+// @ts-check
+import { useCallback, useEffect, useState } from 'react';
+import { ApiError, api } from '../api/client.js';
+import { EmptyState, ErrorState, LoadingState, formatTime } from '../components/StateViews.jsx';
+import { StatusBadge } from '../components/StatusBadge.jsx';
+
+/**
+ * Incidents list, detail view (linked events + rule evaluations), and ack/resolve actions.
+ *
+ * @param {{
+ *   incidents: Array<Record<string, any>>,
+ *   selectedOperatorId: number | null,
+ *   loading: boolean,
+ *   error: string | null,
+ *   onRefresh: () => void,
+ * }} props
+ */
+export function IncidentsPage({ incidents, selectedOperatorId, loading, error, onRefresh }) {
+  const [statusFilter, setStatusFilter] = useState('');
+  const [selectedId, setSelectedId] = useState(/** @type {number | null} */ (null));
+  const [detail, setDetail] = useState(/** @type {Record<string, any> | null} */ (null));
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [actionMessage, setActionMessage] = useState(
+    /** @type {{ kind: 'error' | 'info', text: string } | null} */ (null)
+  );
+  const [busy, setBusy] = useState(false);
+
+  const loadDetail = useCallback(async (id) => {
+    setDetailLoading(true);
+    try {
+      const data = await api.getIncidentDetail(id);
+      setDetail(data);
+    } catch (err) {
+      setActionMessage({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to load incident details.',
+      });
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedId !== null) {
+      loadDetail(selectedId);
+    }
+  }, [selectedId, incidents, loadDetail]);
+
+  /**
+   * @param {'ack' | 'resolve'} action
+   * @param {number} id
+   */
+  const handleAction = async (action, id) => {
+    setBusy(true);
+    setActionMessage(null);
+    try {
+      if (action === 'ack') {
+        await api.acknowledgeIncident(id, selectedOperatorId);
+        setActionMessage({ kind: 'info', text: `Incident #${id} acknowledged.` });
+      } else {
+        await api.resolveIncident(id, selectedOperatorId);
+        setActionMessage({ kind: 'info', text: `Incident #${id} resolved.` });
+      }
+      onRefresh();
+      await loadDetail(id);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setActionMessage({
+          kind: 'error',
+          text: `Conflict (409): Another operator already updated incident #${id}. Refreshed current state.`,
+        });
+        onRefresh();
+        await loadDetail(id);
+      } else {
+        setActionMessage({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'Action failed.',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filtered = statusFilter
+    ? incidents.filter((inc) => inc.status === statusFilter)
+    : incidents;
+
+  if (loading && incidents.length === 0) return <LoadingState label="Loading incidents..." />;
+
+  return (
+    <div>
+      <div className="page-header">
+        <h1>Incidents ({filtered.length})</h1>
+        <div className="btn-row">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            <option value="open">Open</option>
+            <option value="acknowledged">Acknowledged</option>
+            <option value="resolved">Resolved</option>
+          </select>
+          <button type="button" className="btn" onClick={onRefresh}>
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {error && <ErrorState message={error} onRetry={onRefresh} />}
+      {actionMessage && (
+        <div className={actionMessage.kind === 'error' ? 'alert-error' : 'alert-info'}>
+          {actionMessage.text}
+        </div>
+      )}
+
+      {filtered.length === 0 ? (
+        <EmptyState message="No incidents match the current filter." />
+      ) : (
+        <div className="split">
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Title</th>
+                  <th>Severity</th>
+                  <th>Status</th>
+                  <th>Count</th>
+                  <th>Opened</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((inc) => (
+                  <tr
+                    key={inc.id}
+                    className="clickable"
+                    style={selectedId === inc.id ? { background: '#eff6ff' } : undefined}
+                    onClick={() => {
+                      setSelectedId(inc.id);
+                      setActionMessage(null);
+                    }}
+                  >
+                    <td>#{inc.id}</td>
+                    <td>
+                      <div><strong>{inc.title}</strong></div>
+                      <div className="muted">{inc.device_id}</div>
+                    </td>
+                    <td><StatusBadge value={inc.severity} /></td>
+                    <td><StatusBadge value={inc.status} /></td>
+                    <td>{inc.occurrence_count}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatTime(inc.opened_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card">
+            {selectedId === null ? (
+              <div className="muted">Select an incident to inspect linked events and rule evaluations.</div>
+            ) : detailLoading && !detail ? (
+              <LoadingState label="Loading details..." />
+            ) : detail ? (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: 10 }}>
+                  <div>
+                    <h2 style={{ margin: '0 0 6px' }}>#{detail.id} — {detail.title}</h2>
+                    <div className="btn-row">
+                      <StatusBadge value={detail.status} />
+                      <StatusBadge value={detail.severity} />
+                    </div>
+                  </div>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy || detail.status !== 'open'}
+                      onClick={() => handleAction('ack', detail.id)}
+                    >
+                      Acknowledge
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || detail.status === 'resolved'}
+                      onClick={() => handleAction('resolve', detail.id)}
+                    >
+                      Resolve
+                    </button>
+                  </div>
+                </div>
+
+                <p style={{ marginTop: 12 }}>{detail.summary}</p>
+                <div className="muted">
+                  Opened: {formatTime(detail.opened_at)} · Acknowledged:{' '}
+                  {formatTime(detail.acknowledged_at)} · Resolved: {formatTime(detail.resolved_at)} ·
+                  Recovered: {formatTime(detail.recovered_at)}
+                </div>
+
+                <h3 className="section-title">Linked Events ({detail.events.length})</h3>
+                {detail.events.length === 0 ? (
+                  <div className="muted">No events linked (offline silence incident).</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Reason</th>
+                          <th>Occurred</th>
+                          <th>Payload</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail.events.map((ev) => (
+                          <tr key={ev.id}>
+                            <td><StatusBadge value={ev.link_reason} /></td>
+                            <td style={{ whiteSpace: 'nowrap' }}>{formatTime(ev.occurred_at)}</td>
+                            <td><span className="code-inline">{JSON.stringify(ev.payload)}</span></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <h3 className="section-title">Rule Evaluations ({detail.evaluations.length})</h3>
+                {detail.evaluations.length === 0 ? (
+                  <div className="muted">No evaluations recorded.</div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Outcome</th>
+                          <th>Reason</th>
+                          <th>Time</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail.evaluations.map((ev) => (
+                          <tr key={ev.id}>
+                            <td><StatusBadge value={ev.outcome} /></td>
+                            <td>{ev.reason}</td>
+                            <td style={{ whiteSpace: 'nowrap' }}>{formatTime(ev.evaluated_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -19,6 +19,7 @@ from backend.app.api.incidents import router as incidents_router
 from backend.app.api.ingest import router as ingest_router
 from backend.app.api.notifications import router as notifications_router
 from backend.app.api.rules import router as rules_router
+from backend.app.api.stream import router as stream_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging, device_id_var, event_id_var, request_id_var
 from backend.app.db.session import get_session_factory
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     app.include_router(rules_router)
     app.include_router(incidents_router)
     app.include_router(notifications_router)
+    app.include_router(stream_router)
     logger.info("Application initialized", extra={"app_env": settings.app_env})
     return app
 

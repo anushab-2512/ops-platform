@@ -65,6 +65,29 @@ class EventRepository:
     def get_by_pk(self, event_pk: int) -> Event | None:
         return self.session.get(Event, event_pk)
 
+    def list_recent_events(
+        self,
+        limit: int = 100,
+        device_id: str | None = None,
+        status: str | None = None,
+    ) -> list[Event]:
+        stmt = select(Event).order_by(Event.id.desc()).limit(limit)
+        if device_id is not None:
+            stmt = stmt.where(Event.device_id == device_id)
+        if status is not None:
+            stmt = stmt.where(Event.status == status)
+        return list(self.session.scalars(stmt).all())
+
+    def list_rejected_events(
+        self,
+        limit: int = 100,
+        device_id: str | None = None,
+    ) -> list[RejectedEvent]:
+        stmt = select(RejectedEvent).order_by(RejectedEvent.id.desc()).limit(limit)
+        if device_id is not None:
+            stmt = stmt.where(RejectedEvent.device_id == device_id)
+        return list(self.session.scalars(stmt).all())
+
     def insert_event_or_duplicate(self, event: Event) -> bool:
         """Insert one event using a savepoint.
 
